@@ -38,6 +38,10 @@ Use the sliders to tune live:
 
 - Raise `canny_lo`/`canny_hi` until the floor texture disappears but obstacles remain.
 - Set `ignore_bottom` if the robot's own body is visible at the bottom of the frame.
+- Smoothing, so single noisy frames don't make it twitch:
+  - `smooth_alpha`: lower is smoother but slower to react (1 = off).
+  - `hold_frames`: frames a new command must persist before it switches.
+  - `hysteresis` / `turn_margin`: how much better a new option must be before switching.
 
 Mount the camera at its final height and angle (about 10–15 cm, tilted slightly
 down) before tuning.

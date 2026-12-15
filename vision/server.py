@@ -27,7 +27,8 @@ CMD_TEXT = {"F": "FORWARD   ^", "L": "TURN LEFT <", "R": "TURN RIGHT>", "B": "BA
 
 def log_decision(r, fps):
     print(f"{time.strftime('%H:%M:%S')}  {CMD_TEXT[r.cmd]}   "
-          f"free floor  L={r.left:5.0f}  C={r.center:5.0f}  R={r.right:5.0f}   {fps:4.1f} fps",
+          f"free floor  L={r.left:5.0f}  C={r.center:5.0f}  R={r.right:5.0f}   "
+          f"raw {r.raw_cmd}   {fps:4.1f} fps",
           flush=True)
 
 cam = Camera(int(args.src) if args.src.isdigit() else args.src)
@@ -83,13 +84,14 @@ function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next
 i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
 next();
 const P={canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
-forward_frac:[0,1],blocked_frac:[0,1]};
+forward_frac:[0,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
+hold_frames:[1,15]};
 fetch('/params').then(r=>r.json()).then(p=>{for(const k in P){const [a,b]=P[k];
 const s=(b<=1)?0.01:1;ctl.innerHTML+=`<div><label>${k}</label><input type=range min=${a} max=${b}
 step=${s} value=${p[k]} oninput="this.nextElementSibling.textContent=this.value;
 fetch('/params?${k}='+this.value,{method:'POST'})"><span>${p[k]}</span></div>`}});
 setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>cmd.textContent=
-`-> ${s.cmd}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`),300);
+`-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`),300);
 </script></body></html>"""
 
 
@@ -124,7 +126,7 @@ def status():
         r, fps = state["result"], state["fps"]
     if r is None:
         return jsonify(cmd=None)
-    return jsonify(cmd=r.cmd, left=round(r.left), center=round(r.center),
+    return jsonify(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
                    right=round(r.right), fps=round(fps, 1))
 
 
