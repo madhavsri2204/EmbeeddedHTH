@@ -1,0 +1,5 @@
+# Laptop dev only. On the Pi use apt (see README).
+opencv-python
+numpy
+flask
+pyserial

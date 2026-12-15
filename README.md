@@ -1,0 +1,43 @@
+# EmbeddedHTH – Autonomous Air-Filter Robot
+
+4-wheel robot with a carbon-filter fan unit that navigates using a USB camera
+(OpenCV edge-based floor detection) and seeks pollution with MQ-135 sensors.
+
+- **Raspberry Pi 4B**: vision + navigation decisions
+- **Arduino Due**: MQ-135 ADC, bumpers, motor/fan control (serial link to Pi)
+
+## Pi setup
+
+```bash
+sudo apt install -y git python3-opencv python3-numpy python3-serial python3-flask v4l-utils
+git clone https://github.com/madhavsri2204/EmbeeddedHTH.git
+```
+
+## Laptop setup (for development)
+
+```bash
+pip install -r requirements.txt
+python vision/server.py            # then open http://localhost:8000
+python vision/server.py --src 1    # if the USB camera isn't camera 0
+```
+
+Develop on the laptop, then `git pull` on the Pi and run the same command.
+
+## Vision (no robot needed)
+
+```bash
+cd EmbeeddedHTH
+python3 vision/server.py                       # live camera
+python3 vision/server.py --record run1.avi     # also record raw frames
+python3 vision/server.py --src run1.avi        # replay a recording
+```
+
+Open `http://<pi-ip>:8000` in a browser. The left image shows the free floor
+(green) and the decision (`F`/`L`/`R`/`B`), and the right image shows the edges.
+Use the sliders to tune live:
+
+- Raise `canny_lo`/`canny_hi` until the floor texture disappears but obstacles remain.
+- Set `ignore_bottom` if the robot's own body is visible at the bottom of the frame.
+
+Mount the camera at its final height and angle (about 10–15 cm, tilted slightly
+down) before tuning.
