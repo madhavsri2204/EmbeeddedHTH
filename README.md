@@ -41,3 +41,7 @@ Use the sliders to tune live:
 
 Mount the camera at its final height and angle (about 10–15 cm, tilted slightly
 down) before tuning.
+
+## How the navigation works
+
+![Floor-scan navigation explained](docs/nav_explained.png)

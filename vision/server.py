@@ -18,7 +18,17 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--src", default="0", help="camera index or video file")
 ap.add_argument("--port", type=int, default=8000)
 ap.add_argument("--record", help="also save raw frames to this .avi file (replay with --src)")
+ap.add_argument("--log", choices=["change", "all", "off"], default="change",
+                help="print nav decisions: on change (default), every 0.5 s, or never")
 args = ap.parse_args()
+
+CMD_TEXT = {"F": "FORWARD   ^", "L": "TURN LEFT <", "R": "TURN RIGHT>", "B": "BACK UP   v"}
+
+
+def log_decision(r, fps):
+    print(f"{time.strftime('%H:%M:%S')}  {CMD_TEXT[r.cmd]}   "
+          f"free floor  L={r.left:5.0f}  C={r.center:5.0f}  R={r.right:5.0f}   {fps:4.1f} fps",
+          flush=True)
 
 cam = Camera(int(args.src) if args.src.isdigit() else args.src)
 nav = FloorNav(NavParams())
@@ -31,6 +41,7 @@ def worker():
     last = None
     avg_dt = None
     fid = 0
+    last_cmd, last_log = None, 0.0
     while True:
         frame, fid = cam.read_new(fid)
         if frame is None:
@@ -42,6 +53,9 @@ def worker():
             avg_dt = dt if avg_dt is None else 0.9 * avg_dt + 0.1 * dt
         last = now
         fps = 1.0 / avg_dt if avg_dt else 0.0
+        if (args.log == "change" and r.cmd != last_cmd) or (args.log == "all" and now - last_log >= 0.5):
+            log_decision(r, fps)
+            last_cmd, last_log = r.cmd, now
         view = nav.draw(frame, r, fps)
         both = np.hstack([view, cv2.cvtColor(r.edges, cv2.COLOR_GRAY2BGR)])
         if args.record:
@@ -124,5 +138,8 @@ def params():
 
 
 if __name__ == "__main__":
+    import logging
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    print(f"Live view: http://localhost:{args.port}   (Ctrl+C to stop)", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     app.run(host="0.0.0.0", port=args.port, threaded=True)
