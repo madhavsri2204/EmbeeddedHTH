@@ -28,7 +28,8 @@ lock = threading.Lock()
 
 def worker():
     writer = None
-    last = time.time()
+    last = None
+    avg_dt = None
     fid = 0
     while True:
         frame, fid = cam.read_new(fid)
@@ -36,8 +37,11 @@ def worker():
             continue
         r = nav.process(frame)
         now = time.time()
-        fps = 1.0 / max(now - last, 1e-6)
+        if last is not None:
+            dt = now - last
+            avg_dt = dt if avg_dt is None else 0.9 * avg_dt + 0.1 * dt
         last = now
+        fps = 1.0 / avg_dt if avg_dt else 0.0
         view = nav.draw(frame, r, fps)
         both = np.hstack([view, cv2.cvtColor(r.edges, cv2.COLOR_GRAY2BGR)])
         if args.record:
