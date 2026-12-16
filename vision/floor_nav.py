@@ -21,7 +21,7 @@ class NavParams:
     blur: int = 7               # odd kernel size
     step: int = 4               # column sampling step (px)
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
-    forward_frac: float = 0.6   # corridor free height above this -> go forward (camera tilted down:
+    forward_frac: float = 0.5   # corridor free height above this -> go forward (camera tilted down:
                                 #   pixel heights near the bottom are only a few cm)
     corridor_frac: float = 0.6  # width of the robot's path (fraction of image, centered)
     corridor_min_cols: int = 2  # obstacles at least this many sampled columns wide block the path
