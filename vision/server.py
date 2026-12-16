@@ -172,7 +172,7 @@ next();
 document.onkeydown=e=>{if(e.code==='Space'){e.preventDefault();fetch('/drive?on=0',{method:'POST'})}};
 const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
 forward_frac:[0,1],corridor_frac:[0.2,1],corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
-hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1]},
+hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1],blank_std:[0,40]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Bumpers:{near_frac:[0.1,1],still_motion:[0,10],still_time:[0.2,3],arm_time:[0,2]},

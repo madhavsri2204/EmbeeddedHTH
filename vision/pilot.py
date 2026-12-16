@@ -26,7 +26,7 @@ import numpy as np
 class PilotParams:
     max_speed: float = 0.3      # forward speed cap, 0..1 (1 = MotorParams.max_duty)
     min_auto: float = 0.35      # slowest auto speed, as a fraction of max_speed
-    full_frac: float = 0.65     # center free height (fraction of image) for full speed
+    full_frac: float = 0.8      # center free height (fraction of image) for full speed
     turn_speed: float = 0.45    # pivot speed, 0..1
     back_speed: float = 0.4
     # Stop-and-go (default)

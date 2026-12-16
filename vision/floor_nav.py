@@ -21,7 +21,8 @@ class NavParams:
     blur: int = 7               # odd kernel size
     step: int = 4               # column sampling step (px)
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
-    forward_frac: float = 0.45  # corridor free height above this -> go forward
+    forward_frac: float = 0.6   # corridor free height above this -> go forward (camera tilted down:
+                                #   pixel heights near the bottom are only a few cm)
     corridor_frac: float = 0.6  # width of the robot's path (fraction of image, centered)
     corridor_min_cols: int = 2  # obstacles at least this many sampled columns wide block the path
     blocked_frac: float = 0.20  # all sides below this -> back up
@@ -36,6 +37,8 @@ class NavParams:
     color_adapt: float = 0.03   # how fast the floor model follows slow lighting changes
     ref_frac: float = 0.15      # height of the reference strip (fraction of usable image)
     min_blob: int = 7           # ignore non-floor specks smaller than this (px)
+    blank_std: float = 16.0     # image brightness spread below this = camera right against a plain
+                                #   surface (open views measured 26+, pressed against a wall 8-11)
 
 
 @dataclass
@@ -51,6 +54,7 @@ class NavResult:
     near: float = 0.0           # fraction of the strip right in front of the robot that is not floor
     motion: float = 0.0         # mean change vs the previous frame (0 = image frozen)
     tiny: np.ndarray | None = field(default=None, repr=False)  # 80x60 blurred gray of this frame
+    blank: bool = False         # view is featureless: treat as blocked right in front
 
 
 class FloorNav:
@@ -77,7 +81,7 @@ class FloorNav:
         cov = np.cov(px, rowvar=False) + np.diag(self._MIN_VAR)
         return mean, cov
 
-    def _nonfloor(self, frame, usable_h):
+    def _nonfloor(self, frame, usable_h, adapt=True):
         """Mask (full size) of pixels that don't look like the learned floor."""
         p = self.p
         small = cv2.resize(frame, (frame.shape[1] // 2, frame.shape[0] // 2), interpolation=cv2.INTER_AREA)
@@ -97,7 +101,7 @@ class FloorNav:
         # so an obstacle right in front of the robot can't be learned as floor.
         dref = ref - mean
         ref_dist2 = np.einsum("...i,ij,...j->...", dref, icov, dref)
-        if np.median(ref_dist2) < (0.5 * p.color_thresh) ** 2:
+        if adapt and np.median(ref_dist2) < (0.5 * p.color_thresh) ** 2:
             a = p.color_adapt
             m2, c2 = self._fit(ref)
             self._floor = ((1 - a) * mean + a * m2, (1 - a) * cov + a * c2)
@@ -139,11 +143,14 @@ class FloorNav:
         edges = cv2.dilate(edges, None)
 
         h = edges.shape[0] - p.ignore_bottom
-        nonfloor = self._nonfloor(frame, h) if p.use_color else None
+        blank = float(tiny.std()) < p.blank_std
+        nonfloor = self._nonfloor(frame, h, adapt=not blank) if p.use_color else None
         obstacle = edges if nonfloor is None else cv2.bitwise_or(edges, nonfloor)
         cols = obstacle[:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
         has_edge = cols.any(axis=0)
         free = np.where(has_edge, cols.argmax(axis=0), h).astype(np.float32)
+        if blank:
+            free[:] = 0.0       # no evidence of open floor: the camera is against something
 
         n = len(free) // 3
         # Center = how far the robot's whole path is clear, not the average of the middle third,
@@ -173,8 +180,8 @@ class FloorNav:
             if self._pending_n >= max(1, p.hold_frames):
                 self._cmd = raw_cmd
                 self._pending, self._pending_n = None, 0
-        near = self._near if p.use_color else 0.0
-        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion, tiny)
+        near = 1.0 if blank else (self._near if p.use_color else 0.0)
+        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion, tiny, blank)
 
     def debug_view(self, r: NavResult) -> np.ndarray:
         """Edges in white, not-floor pixels in red, reference strip outlined in yellow."""
