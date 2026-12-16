@@ -15,8 +15,9 @@ and PYTHONPATH including this folder (EmbeeddedHTH/vision).
 Mapping:
     PATROL / SEEK  -> nav server autonomous driving (START)
     STOP           -> nav server STOP
-    PURIFY         -> robot stops (fan control is not wired yet)
+    PURIFY         -> robot stops, fan at the requested level (100 by default)
     MANUAL l, r    -> nav server manual mode; the held direction is re-sent every 120 ms
+    send_setting   -> fan level, speed (slow/normal/fast), auto-purify settings, learn floor
 State is reported back as PATROL / PURIFY / STOP / MANUAL, also when someone uses the
 nav server's own web page. While patrolling, the robot enters PURIFY on its own when
 PM2.5 >= BRIDGE_PURIFY_PM25 (optionally CO2 >= BRIDGE_PURIFY_CO2): it stops, the backend
@@ -40,6 +41,7 @@ PURIFY_PM25 = float(os.environ.get("BRIDGE_PURIFY_PM25", "25"))       # ug/m3
 PURIFY_CO2 = float(os.environ.get("BRIDGE_PURIFY_CO2", "0"))          # ppm, 0 = off
 PURIFY_MIN_S = float(os.environ.get("BRIDGE_PURIFY_MIN_S", "60"))     # shortest auto-purify
 PURIFY_CLEAR = 0.6      # leave auto-purify when below this fraction of the thresholds
+SPEEDS = {"slow": 0.25, "normal": 0.3, "fast": 0.45}     # SET_SPEED -> nav server max_speed
 POLL_S = 1.0
 MANUAL_RESEND_S = 0.12
 
@@ -70,6 +72,12 @@ class Bridge:
         self.clear_since = None
         self.manual_dir = None
         self._was_bumped = False
+        self.fan = 0                  # fan level we last set
+        self.fan_before_purify = 0
+        self.speed_level = "normal"
+        self.auto_enabled = True
+        self.auto_pm25 = PURIFY_PM25
+        self.auto_co2 = PURIFY_CO2
         self._stop = threading.Event()
         self._threads = []
 
@@ -83,15 +91,20 @@ class Bridge:
             if mode != "MANUAL":
                 self.manual_dir = None
             if mode in ("PATROL", "SEEK"):
+                if self.mode == "PURIFY":
+                    self._set_fan(self.fan_before_purify)
                 ok = _post("/drive?on=1")
                 self.mode, self.auto_purify = "PATROL", False
             elif mode == "STOP":
                 ok = _post("/drive?on=0")
+                self._set_fan(0)                                     # STOP = stop moving, fan off
                 self.mode, self.auto_purify = "STOP", False
             elif mode == "PURIFY":
                 ok = _post("/drive?on=0")
+                if self.mode != "PURIFY":
+                    self.fan_before_purify = self.fan
+                self._set_fan(fan or 100)
                 self.mode, self.auto_purify, self.purify_since = "PURIFY", False, time.monotonic()
-                log.info("PURIFY: robot stopped (fan %s%% requested; fan control not wired yet)", fan)
             elif mode == "MANUAL":
                 ok = True
                 if self.mode != "MANUAL":
@@ -107,6 +120,34 @@ class Bridge:
                 return False
             return ok
 
+    def send_setting(self, name, value):
+        """Setting commands from the backend (FAN, SET_SPEED, AUTO_PURIFY, LEARN_FLOOR)."""
+        with self._lock:
+            if name == "fan":
+                return self._set_fan(value)
+            if name == "speed":
+                if value not in SPEEDS or not _post(f"/params?max_speed={SPEEDS[value]}"):
+                    return False
+                self.speed_level = value
+                return True
+            if name == "auto_purify":
+                self.auto_enabled = value.get("enabled", self.auto_enabled)
+                self.auto_pm25 = value.get("pm25", self.auto_pm25)
+                log.info("auto-purify enabled=%s pm25>=%s", self.auto_enabled, self.auto_pm25)
+                return True
+            if name == "learn_floor":
+                return _post("/learn_floor")
+            return False
+
+    def _set_fan(self, level):
+        try:
+            out = json.loads(_http(f"/fan?level={max(0, min(100, int(level)))}", "POST"))
+        except (OSError, ValueError) as e:
+            log.warning("fan command failed: %s", e)
+            return False
+        self.fan = out.get("fan", level)
+        return True
+
     def start(self):
         self._stop.clear()
         for target in (self._poll_loop, self._manual_loop):
@@ -117,6 +158,7 @@ class Bridge:
     def stop(self):
         self._stop.set()
         _post("/drive?on=0")
+        self._set_fan(0)
 
     # ---- internals ----
 
@@ -132,8 +174,8 @@ class Bridge:
             return False
         pm = v.get("pm2_5")
         co2 = v.get("co2")
-        return ((pm is not None and pm >= PURIFY_PM25 * factor) or
-                (PURIFY_CO2 > 0 and co2 is not None and co2 >= PURIFY_CO2 * factor))
+        return ((pm is not None and pm >= self.auto_pm25 * factor) or
+                (self.auto_co2 > 0 and co2 is not None and co2 >= self.auto_co2 * factor))
 
     def _reconcile(self, st):
         """Follow changes made outside the backend (web page buttons, HALT) and auto-purify."""
@@ -153,8 +195,10 @@ class Bridge:
             elif self.mode == "PURIFY" and d.get("enabled"):
                 self.mode, self.auto_purify = "PATROL", False        # someone restarted driving
 
-            if self.mode == "PATROL" and self._air_bad(air):
+            if self.mode == "PATROL" and self.auto_enabled and self._air_bad(air):
                 _post("/drive?on=0")
+                self.fan_before_purify = self.fan
+                self._set_fan(100)
                 self.mode, self.auto_purify, self.purify_since, self.clear_since = "PURIFY", True, now, None
                 log.info("Air is bad (%s): entering PURIFY", air)
             elif self.mode == "PURIFY" and self.auto_purify:
@@ -164,6 +208,7 @@ class Bridge:
                     self.clear_since = now
                 elif now - self.purify_since >= PURIFY_MIN_S and now - self.clear_since >= 10:
                     _post("/drive?on=1")
+                    self._set_fan(self.fan_before_purify)
                     self.mode, self.auto_purify = "PATROL", False
                     log.info("Air is clear again: back to PATROL")
 
@@ -179,6 +224,8 @@ class Bridge:
                    "pm1_0": v.get("pm1"), "pm2_5": v.get("pm2_5"), "pm4_0": v.get("pm4"),
                    "pm10": v.get("pm10"), "co2_ppm": v.get("co2"),
                    "nav_state": d.get("state"), "nav_halt": d.get("halt") or None,
+                   "fan": st.get("fan", self.fan), "speed_level": self.speed_level,
+                   "auto_purify_enabled": self.auto_enabled, "auto_purify_pm25": self.auto_pm25,
                    "fw": "nav-bridge-1"}
         return {k: val for k, val in reading.items() if val is not None or k in ("nav_halt",)}
 
@@ -240,5 +287,6 @@ _patch_backend_camera()
 _bridge = Bridge()
 on_reading = _bridge.on_reading
 send_command = _bridge.send_command
+send_setting = _bridge.send_setting
 start = _bridge.start
 stop = _bridge.stop

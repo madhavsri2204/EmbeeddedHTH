@@ -17,7 +17,7 @@ from flask import Flask, Response, jsonify, request
 
 from camera import Camera
 from floor_nav import FloorNav, NavParams
-from motors import Drive, DryRunMotors, MotorParams
+from motors import Drive, DryRunMotors, Fan, MotorParams
 from pilot import Pilot
 
 ap = argparse.ArgumentParser()
@@ -29,6 +29,7 @@ ap.add_argument("--log", choices=["change", "all", "off"], default="change",
 ap.add_argument("--drive", choices=["off", "gpio", "dry"], default="off",
                 help="gpio = drive the L298N from the Pi, dry = simulate (no GPIO)")
 ap.add_argument("--pins", default="12,5,6,13,20,26", help="BCM pins ENA,IN1,IN2,ENB,IN3,IN4")
+ap.add_argument("--fan-pin", default="18", help="BCM pin driving the fan board (L298N #2 ENA/ENB), or off")
 ap.add_argument("--air", choices=["auto", "on", "off"], default="auto",
                 help="SEN63C air sensor on I2C bus 1: auto = use it if /dev/i2c-1 exists")
 ap.add_argument("--bumpers", default="virtual",
@@ -49,7 +50,7 @@ nav = FloorNav(NavParams())
 state = {"jpeg": None, "result": None, "fps": 0.0, "raw": None}
 lock = threading.Lock()
 
-drive = pilot = vbump = None
+drive = pilot = vbump = fan = None
 last_halt = ""
 # Manual driving from the web page. The page re-sends the held direction every 120 ms;
 # if it stops (button released, tab closed, Wi-Fi drop) the robot stops after MANUAL_TIMEOUT.
@@ -70,6 +71,9 @@ if args.drive != "off":
         drive.bumpers = Bumpers(tuple(int(x) for x in args.bumpers.split(",")))
     pilot = Pilot(drive, nav.p)
     atexit.register(drive.close)
+    if args.fan_pin != "off":
+        fan = Fan(int(args.fan_pin), dry=args.drive != "gpio")
+        atexit.register(fan.close)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
 power = {"undervolt_now": False, "undervolt_seen": False}
@@ -207,6 +211,10 @@ button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-ra
 oninput="this.nextElementSibling.textContent=this.value;fetch('/manual?speed='+this.value,{method:'POST'})"><span>0.5</span></div>
 <div style=color:#aaa>Hold a button or arrow keys / WASD to drive. Release = stop.</div></div></div>
 <button style=background:#2563eb onclick="fetch('/learn_floor',{method:'POST'})">LEARN FLOOR</button>
+<span id=fanbox style=display:none>FAN <span id=fanlvl></span>
+<button style=background:#0891b2 onclick="fetch('/fan?level=0',{method:'POST'})">OFF</button>
+<button style=background:#0891b2 onclick="fetch('/fan?level=50',{method:'POST'})">50%</button>
+<button style=background:#0891b2 onclick="fetch('/fan?level=100',{method:'POST'})">100%</button></span>
 <img id=view><div id=ctl></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
@@ -247,6 +255,7 @@ man.textContent=manualOn?'EXIT MANUAL':'MANUAL';if(!manualOn)release();
 drv.textContent=(d.manual?'MANUAL':d.enabled?'RUNNING':'STOPPED')+
 `  ${d.state} ${d.phase}  duty L ${d.duty[0]} R ${d.duty[1]}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion} step-change ${d.step_change}`+(d.halt?'  HALTED: '+d.halt:'');
 drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
+if(s.fan!=null){fanbox.style.display=';fanlvl.textContent=s.fan+'%'}
 const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
 pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';
 if(s.air){const v=s.air.values,f=(x,u,d=1)=>x==null?'--':x.toFixed(d)+u;
@@ -289,6 +298,8 @@ def status():
         return jsonify(cmd=None)
     out = dict(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
                right=round(r.right), fps=round(fps, 1), power=power)
+    if fan:
+        out["fan"] = fan.level
     if air:
         out["air"] = air.status()
     if drive:
@@ -339,6 +350,22 @@ def drive_ctl():
     drive.enable(on)
     print(f"{time.strftime('%H:%M:%S')}  DRIVE {'START' if on else 'STOP'}", flush=True)
     return jsonify(enabled=drive.enabled)
+
+
+@app.route("/fan", methods=["POST"])
+def fan_ctl():
+    """?level=0..100 (0 = off)."""
+    if not fan:
+        return jsonify(error="no fan (start with --drive gpio, or --fan-pin was off)"), 400
+    try:
+        level = float(request.args.get("level", ""))
+    except ValueError:
+        return jsonify(error="level must be a number 0-100"), 400
+    if not 0 <= level <= 100:
+        return jsonify(error="level must be 0-100"), 400
+    applied = fan.set(level)
+    print(f"{time.strftime('%H:%M:%S')}  FAN {applied}%", flush=True)
+    return jsonify(fan=applied)
 
 
 @app.route("/manual", methods=["POST"])

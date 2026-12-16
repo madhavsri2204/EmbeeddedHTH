@@ -79,6 +79,45 @@ class L298N:
         self.lg.gpiochip_close(self.h)
 
 
+class Fan:
+    """Purifier fans on L298N #2: GPIO -> ENA (+ENB), IN1/IN3 tied to 5 V, IN2/IN4 to GND.
+
+    level 0-100 is PWM duty; small non-zero levels are raised to min_level so the fans start.
+    dry=True just remembers the level (laptops / no fan board).
+    """
+
+    def __init__(self, pin=18, chip=0, pwm_hz=1000, min_level=30, dry=False):
+        self.pin, self.hz, self.min_level, self.level = pin, pwm_hz, min_level, 0
+        self.lg = None
+        if not dry:
+            import lgpio
+            self.lg = lgpio
+            self.h = lgpio.gpiochip_open(chip)
+            lgpio.gpio_claim_output(self.h, pin, 0)
+
+    def set(self, level):
+        level = int(max(0, min(100, round(level))))
+        if 0 < level < self.min_level:
+            level = self.min_level
+        if self.lg:
+            if level == 0:
+                self.lg.tx_pwm(self.h, self.pin, self.hz, 0)
+                self.lg.gpio_write(self.h, self.pin, 0)
+            else:
+                self.lg.tx_pwm(self.h, self.pin, self.hz, level)
+        self.level = level
+        return level
+
+    def close(self):
+        if self.lg:
+            try:
+                self.set(0)
+                self.lg.gpio_free(self.h, self.pin)
+                self.lg.gpiochip_close(self.h)
+            except Exception:
+                pass
+
+
 class DryRunMotors:
     """Stand-in for laptops/tests: just remembers the last duties."""
 
