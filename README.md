@@ -137,3 +137,14 @@ PYTHONPATH=~/EmbeeddedHTH/vision nohup .venv/bin/python -m backend.main > ~/beeb
 While patrolling, the robot enters PURIFY on its own when PM2.5 reaches the threshold: it
 stops, the backend uploads a photo and writes the AI explanation, and patrol resumes after
 the air has been clear for a while.
+
+App commands (START, STOP, MANUAL_PURIFY, MANUAL_DRIVE, FAN, SET_SPEED, AUTO_PURIFY,
+LEARN_FLOOR, DIAGNOSE) are documented for the app team in the backend repo:
+`docs/ROBOT_COMMANDS.md`.
+
+## Fans
+
+Fans run on L298N #2: GPIO18 (pin 12) → ENA and ENB, IN1/IN3 → the board's 5 V, IN2/IN4 → GND,
+fans on OUT1/OUT2 and OUT3/OUT4. The nav server drives them (`--fan-pin 18`, default) and the
+web page has OFF / 50% / 100% buttons; `POST /fan?level=0..100` does the same. PURIFY runs
+them at 100%, STOP turns them off, and they're switched off when the server exits.
