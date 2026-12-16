@@ -16,10 +16,10 @@ import numpy as np
 
 @dataclass
 class NavParams:
-    canny_lo: int = 50
-    canny_hi: int = 150
-    blur: int = 7               # odd kernel size
-    step: int = 4               # column sampling step (px)
+    canny_lo: int = 11         # sensitive edges catch soft wall/floor lines; blur hides floor speckle
+    canny_hi: int = 56
+    blur: int = 11              # odd kernel size
+    step: int = 3               # column sampling step (px)
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
     forward_frac: float = 0.5   # corridor free height above this -> go forward (camera tilted down:
                                 #   pixel heights near the bottom are only a few cm)
