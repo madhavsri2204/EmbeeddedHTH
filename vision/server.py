@@ -56,6 +56,24 @@ if args.drive != "off":
     atexit.register(drive.close)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
+power = {"undervolt_now": False, "undervolt_seen": False}
+
+
+def power_monitor():
+    """Pi only: poll the firmware's under-voltage flags (bit 0 = now, bit 16 = since boot)."""
+    import subprocess
+    while True:
+        try:
+            out = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True).stdout
+            bits = int(out.strip().split("=")[1], 16)
+        except (OSError, ValueError, IndexError):
+            return
+        now, seen = bool(bits & 0x1), bool(bits & 0x10000)
+        if now and not power["undervolt_now"]:
+            print(f"{time.strftime('%H:%M:%S')}  WARNING: Pi UNDER-VOLTAGE (power supply sagging)", flush=True)
+        power["undervolt_now"], power["undervolt_seen"] = now, seen
+        time.sleep(1)
+
 
 def update_drive(r, h, now):
     if not drive.enabled:
@@ -115,6 +133,7 @@ button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-ra
 #go{background:#16a34a}#stop{background:#dc2626;font-weight:bold}#drv{font-family:monospace}</style>
 </head><body>
 <h2>Floor-nav live view <span id=cmd></span></h2>
+<div id=pwr style="color:#f87171;font-weight:bold"></div>
 <div id=dbox style=display:none><button id=go onclick="fetch('/drive?on=1',{method:'POST'})">START</button>
 <button id=stop onclick="fetch('/drive?on=0',{method:'POST'})">STOP (space)</button>
 <span id=drv></span></div>
@@ -142,7 +161,9 @@ setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{cmd.textContent=
 `-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
 if(s.drive){dbox.style.display='';const d=s.drive;drv.textContent=(d.enabled?'RUNNING':'STOPPED')+
 `  ${d.state}  duty L ${d.duty[0]} R ${d.duty[1]}  heading ${d.heading}`+(d.watchdog?'  WATCHDOG: no vision!':'');
-drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}}),300);
+drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
+const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
+pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';}),300);
 </script></body></html>"""
 
 
@@ -178,7 +199,7 @@ def status():
     if r is None:
         return jsonify(cmd=None)
     out = dict(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
-               right=round(r.right), fps=round(fps, 1))
+               right=round(r.right), fps=round(fps, 1), power=power)
     if drive:
         out["drive"] = dict(enabled=drive.enabled, state=pilot.state,
                             duty=[round(d, 2) for d in drive.duty],
@@ -218,4 +239,5 @@ if __name__ == "__main__":
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     print(f"Live view: http://localhost:{args.port}   (Ctrl+C to stop)", flush=True)
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=power_monitor, daemon=True).start()
     app.run(host="0.0.0.0", port=args.port, threaded=True)
