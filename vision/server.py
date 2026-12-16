@@ -236,7 +236,7 @@ forward_frac:[0,1],corridor_frac:[0.2,1],corridor_top:[0,1],corridor_min_cols:[1
 hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1],blank_std:[0,40]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
-Bumpers:{near_frac:[0.1,1],still_motion:[0,10],still_time:[0.2,3],arm_time:[0,2]},
+Bumpers:{near_frac:[0.1,1],still_motion:[0,10,0.1],still_time:[0.2,3],arm_time:[0,2]},
 Step:{step_mode:[0,1,1],step_time:[0.1,1.5],turn_step:[0.1,1.5],back_step:[0.1,1.5],settle_time:[0.1,2],
 settle_discard:[0,1],step_still:[0,15],bump_turn_steps:[0,6,1],flip_after:[1,20,1],max_turn_steps:[2,40,1],max_recoveries:[1,10,1]},
 Safety:{watchdog_s:[0.1,2],reverse_dwell:[0,1],max_turn:[0.3,5],back_time:[0,2],extra_turn:[0,1],
