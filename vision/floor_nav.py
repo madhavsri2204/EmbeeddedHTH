@@ -32,7 +32,7 @@ class NavParams:
     hold_frames: int = 3        # frames a new command must persist before it is output
     # Floor appearance
     use_color: bool = True
-    color_thresh: float = 4.0   # color distance (in floor std-devs) above which it's not floor
+    color_thresh: float = 5.0   # color distance (in floor std-devs) above which it's not floor
     color_adapt: float = 0.03   # how fast the floor model follows slow lighting changes
     ref_frac: float = 0.15      # height of the reference strip (fraction of usable image)
     min_blob: int = 7           # ignore non-floor specks smaller than this (px)

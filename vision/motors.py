@@ -104,6 +104,8 @@ class Drive:
         self.duty = (0.0, 0.0)
         self.heading = 0.0
         self.last_cmd = 0.0
+        self.bumpers = None     # optional Bumpers; checked every loop tick
+        self.bump = None        # last bumper hit: 'L', 'C', 'R' or None
         self.running = True
         if start:
             threading.Thread(target=self._loop, daemon=True).start()
@@ -149,6 +151,11 @@ class Drive:
             if not self.enabled:
                 return
             tgt = [0.0, 0.0] if self.watchdog_tripped(now) else self.target
+            self.bump = self.bumpers.hit() if self.bumpers else None
+            if self.bump and tgt[0] + tgt[1] > 0:
+                # Bumper pressed while going forward: cut forward motion now, no ramp.
+                tgt = [0.0, 0.0]
+                self.speed = [min(0.0, s) for s in self.speed]
             for i in (0, 1):
                 self.speed[i] = _ramp(self.speed[i], tgt[i], dt, p)
             gl, gr = 1 - max(0.0, p.trim), 1 - max(0.0, -p.trim)
@@ -171,3 +178,5 @@ class Drive:
             self.enabled = False
             self._stop_now()
         self.m.close()
+        if self.bumpers:
+            self.bumpers.close()
