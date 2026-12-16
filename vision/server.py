@@ -310,6 +310,14 @@ def learn_floor():
     return jsonify(ok=True)
 
 
+@app.route("/photo.jpg")
+def photo_jpg():
+    """Full-resolution camera frame (no overlays), for the BeeBreezy backend's PURIFY photos."""
+    f = cam.read_full()
+    ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 90]) if f is not None else (False, None)
+    return Response(jpg.tobytes() if ok else b"", mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.route("/raw.jpg")
 def raw_jpg():
     with lock:

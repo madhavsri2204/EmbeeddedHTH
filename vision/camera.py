@@ -34,6 +34,7 @@ class Camera:
                                "Is the USB camera plugged into this machine?")
         self.size = (width, height)
         self.frame = None
+        self.full = None
         self.frame_id = 0
         self.lock = threading.Lock()
         self.running = True
@@ -48,10 +49,12 @@ class Camera:
                 else:
                     time.sleep(0.05)
                 continue
+            full = f
             if (f.shape[1], f.shape[0]) != self.size:
                 f = cv2.resize(f, self.size, interpolation=cv2.INTER_AREA)
             with self.lock:
                 self.frame = f
+                self.full = full
                 self.frame_id += 1
             if self.is_file:
                 time.sleep(1 / 15)
@@ -59,6 +62,11 @@ class Camera:
     def read(self):
         with self.lock:
             return None if self.frame is None else self.frame.copy()
+
+    def read_full(self):
+        """Latest frame at capture resolution (for photos)."""
+        with self.lock:
+            return None if self.full is None else self.full.copy()
 
     def read_new(self, last_id, timeout=1.0):
         """Wait for a frame newer than last_id. Returns (frame, id) or (None, last_id)."""
