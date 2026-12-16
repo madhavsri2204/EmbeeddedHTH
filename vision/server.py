@@ -117,6 +117,8 @@ def power_monitor():
 
 
 def update_drive(r, h, now):
+    # Scan-and-go: the floor model only learns while the robot stands still.
+    nav.adapt_enabled = not drive.enabled or not pilot.p.step_mode or pilot.phase != "MOVE"
     if not drive.enabled:
         pilot.reset()
         return
@@ -128,8 +130,10 @@ def update_drive(r, h, now):
         return
     bump = drive.bump
     if vbump:
-        # In stop-and-go mode the pilot checks "stuck" per step; the continuous check would misfire on pauses.
-        vbump.update(r, drive.duty[0] > 0 and drive.duty[1] > 0 and not pilot.p.step_mode, now)
+        # Continuous "image frozen while driving forward" check; in scan-and-go only during a forward drive.
+        driving_fwd = drive.duty[0] > 0 and drive.duty[1] > 0 and (
+            not pilot.p.step_mode or (pilot.phase == "MOVE" and pilot.state == "FWD"))
+        vbump.update(r, driving_fwd, now)
         bump = bump or vbump.hit()
     before = pilot.state
     left, right = pilot.update(r, h, now, bump)
@@ -140,8 +144,14 @@ def update_drive(r, h, now):
         why = ""
         if pilot.state in ("BACK", "BACKUP"):
             why = pilot.stuck_reason or (vbump.reason if vbump and vbump.hit() else f"bumper {bump}")
+            if before == "SCAN" and not pilot.stuck_reason:
+                why = pilot.scan_note
+        elif before == "SCAN":
+            why = pilot.scan_note
         print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}   side {pilot.side}"
               f"  C={r.center:.0f}  {why}", flush=True)
+    if power["undervolt_now"] and pilot.state != "HALT":
+        pilot._halt("Pi under-voltage (power supply sagging)")
     if pilot.state == "HALT":
         global last_halt
         last_halt = pilot.halt_reason
@@ -237,8 +247,9 @@ hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Bumpers:{near_frac:[0.1,1],still_motion:[0,10,0.1],still_time:[0.2,3],arm_time:[0,2]},
-Step:{step_mode:[0,1,1],step_time:[0.1,1.5],turn_step:[0.1,1.5],back_step:[0.1,1.5],settle_time:[0.1,2],
-settle_discard:[0,1],step_still:[0,15],bump_turn_steps:[0,6,1],flip_after:[1,20,1],max_turn_steps:[2,40,1],max_recoveries:[1,10,1]},
+Step:{step_mode:[0,1,1],forward_max:[0.5,15],stop_frac:[0.5,1.2],scan_time:[1,12],scan_window:[1,8,1],scan_accept:[0.3,1.5],scan_good:[0.8,2],scan_blur:[0,1],fwd_aborts:[1,8,1],
+candidates:[1,6,1],back_step:[0.1,1.5],settle_time:[0.1,2],settle_discard:[0,1],step_still:[0,15],stuck_steps:[1,6,1],
+max_scans:[1,8,1],max_recoveries:[1,10,1]},
 Safety:{watchdog_s:[0.1,2],reverse_dwell:[0,1],max_turn:[0.3,5],back_time:[0,2],extra_turn:[0,1],
 invert_left:[0,1,1],invert_right:[0,1,1]}};
 fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){

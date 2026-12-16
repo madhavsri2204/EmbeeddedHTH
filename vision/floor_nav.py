@@ -57,6 +57,8 @@ class NavResult:
     motion: float = 0.0         # mean change vs the previous frame (0 = image frozen)
     tiny: np.ndarray | None = field(default=None, repr=False)  # 80x60 blurred gray of this frame
     blank: bool = False         # view is featureless: treat as blocked right in front
+    raw_center: float = 0.0     # this frame's corridor free height, before smoothing
+    sharp: float = 0.0          # image sharpness (Laplacian variance); drops a lot with motion blur
 
 
 class FloorNav:
@@ -65,6 +67,7 @@ class FloorNav:
         self._floor = None
         self._near = 0.0
         self._prev_tiny = None
+        self.adapt_enabled = True   # set False while moving so the floor model only learns when still
         self.reset()
 
     def reset(self):
@@ -146,7 +149,9 @@ class FloorNav:
 
         h = edges.shape[0] - p.ignore_bottom
         blank = float(tiny.std()) < p.blank_std
-        nonfloor = self._nonfloor(frame, h, adapt=not blank) if p.use_color else None
+        nonfloor = self._nonfloor(frame, h, adapt=self.adapt_enabled and not blank) if p.use_color else None
+        small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 120), interpolation=cv2.INTER_AREA)
+        sharp = float(cv2.Laplacian(small, cv2.CV_32F).var())
         obstacle = edges if nonfloor is None else cv2.bitwise_or(edges, nonfloor)
         cols = obstacle[:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
         has_edge = cols.any(axis=0)
@@ -189,7 +194,8 @@ class FloorNav:
                 self._cmd = raw_cmd
                 self._pending, self._pending_n = None, 0
         near = 1.0 if blank else (self._near if p.use_color else 0.0)
-        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion, tiny, blank)
+        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion, tiny, blank,
+                         float(raw[1]), sharp)
 
     def debug_view(self, r: NavResult) -> np.ndarray:
         """Edges in white, not-floor pixels in red, reference strip outlined in yellow."""

@@ -20,7 +20,7 @@ class MotorParams:
     accel: float = 1.5          # speed units/s when speeding up (0 -> 1 in ~0.7 s)
     decel: float = 5.0          # speed units/s when slowing or reversing (1 -> 0 in 0.2 s)
     trim: float = 0.0           # robot drifts right -> raise (slows left); drifts left -> lower
-    watchdog_s: float = 0.5     # stop if no command for this long (vision stalled)
+    watchdog_s: float = 0.3     # stop if no command for this long (vision stalled)
     invert_left: bool = False   # flip if the left side spins the wrong way
     invert_right: bool = False
     reverse_dwell: float = 0.15  # s held at 0 before a side reverses (limits current spikes)
