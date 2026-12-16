@@ -148,10 +148,10 @@ class Drive:
     def step(self, dt, now=None):
         with self.lock:
             p = self.p
+            self.bump = self.bumpers.hit() if self.bumpers else None
             if not self.enabled:
                 return
             tgt = [0.0, 0.0] if self.watchdog_tripped(now) else self.target
-            self.bump = self.bumpers.hit() if self.bumpers else None
             if self.bump and tgt[0] + tgt[1] > 0:
                 # Bumper pressed while going forward: cut forward motion now, no ramp.
                 tgt = [0.0, 0.0]
