@@ -28,7 +28,8 @@ ap.add_argument("--log", choices=["change", "all", "off"], default="change",
 ap.add_argument("--drive", choices=["off", "gpio", "dry"], default="off",
                 help="gpio = drive the L298N from the Pi, dry = simulate (no GPIO)")
 ap.add_argument("--pins", default="12,5,6,13,20,26", help="BCM pins ENA,IN1,IN2,ENB,IN3,IN4")
-ap.add_argument("--bumpers", default="17,27,22", help="BCM pins of left,center,right limit switches, or off")
+ap.add_argument("--bumpers", default="virtual",
+                help="virtual (camera-based), off, or BCM pins of left,center,right limit switches e.g. 17,27,22")
 args = ap.parse_args()
 
 CMD_TEXT = {"F": "FORWARD   ^", "L": "TURN LEFT <", "R": "TURN RIGHT>", "B": "BACK UP   v"}
@@ -45,7 +46,7 @@ nav = FloorNav(NavParams())
 state = {"jpeg": None, "result": None, "fps": 0.0, "raw": None}
 lock = threading.Lock()
 
-drive = pilot = None
+drive = pilot = vbump = None
 if args.drive != "off":
     if args.drive == "gpio":
         from motors import L298N
@@ -53,7 +54,10 @@ if args.drive != "off":
     else:
         motors = DryRunMotors()
     drive = Drive(motors, MotorParams())
-    if args.drive == "gpio" and args.bumpers != "off":
+    if args.bumpers == "virtual":
+        from bumpers import VirtualBumpers
+        vbump = drive.bumpers = VirtualBumpers()
+    elif args.bumpers != "off" and args.drive == "gpio":
         from bumpers import Bumpers
         drive.bumpers = Bumpers(tuple(int(x) for x in args.bumpers.split(",")))
     pilot = Pilot(drive, nav.p)
@@ -83,8 +87,18 @@ def update_drive(r, h, now):
     if not drive.enabled:
         pilot.reset()
         return
+    bump = drive.bump
+    if vbump:
+        vbump.update(r, drive.duty[0] > 0 and drive.duty[1] > 0, now)
+        bump = vbump.hit()
+        if bump and pilot.state not in ("BUMP_BACK", "BUMP_TURN"):
+            print(f"{time.strftime('%H:%M:%S')}  VIRTUAL BUMP: {vbump.reason}", flush=True)
+        if vbump.want_relearn:
+            vbump.want_relearn = False
+            nav.learn_floor()
+            print(f"{time.strftime('%H:%M:%S')}  FLOOR re-learned (repeated contact: floor probably changed)", flush=True)
     before = pilot.state
-    left, right = pilot.update(r, h, now, drive.bump)
+    left, right = pilot.update(r, h, now, bump)
     drive.command(left, right, now)
     if pilot.state != before:
         print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}"
@@ -154,6 +168,7 @@ forward_frac:[0,1],corridor_frac:[0.2,1],corridor_pct:[0,50,1],blocked_frac:[0,1
 hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
+Bumpers:{near_frac:[0.1,1],still_motion:[0,10],still_time:[0.2,3],arm_time:[0,2]},
 Detour:{detour:[0,1,1],max_turn:[0.3,5],bump_turn:[0,3],force_time:[0,4],extra_turn:[0,1],pass_time:[0,3],heading_gain:[0,5],back_time:[0,2],max_retries:[0,10,1],watchdog_s:[0.1,2],
 invert_left:[0,1,1],invert_right:[0,1,1]}};
 fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){
@@ -166,7 +181,7 @@ oninput="this.nextElementSibling.textContent=this.value;fetch('/params?${k}='+th
 setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{cmd.textContent=
 `-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
 if(s.drive){dbox.style.display='';const d=s.drive;drv.textContent=(d.enabled?'RUNNING':'STOPPED')+
-`  ${d.state}  duty L ${d.duty[0]} R ${d.duty[1]}  heading ${d.heading}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump:'');
+`  ${d.state}  duty L ${d.duty[0]} R ${d.duty[1]}  heading ${d.heading}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion}`;
 drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
 const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
 pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';}),300);
@@ -211,7 +226,8 @@ def status():
                             duty=[round(d, 2) for d in drive.duty],
                             heading=round(drive.heading, 2),
                             watchdog=drive.enabled and drive.watchdog_tripped(),
-                            bump=drive.bump)
+                            bump=drive.bump, bump_reason=vbump.reason if vbump else "",
+                            near=round(r.near, 2), motion=round(r.motion, 1))
     return jsonify(out)
 
 
@@ -243,7 +259,7 @@ def drive_ctl():
 
 
 def param_groups():
-    return [nav.p] + ([pilot.p, drive.p] if drive else [])
+    return [nav.p] + ([pilot.p, drive.p] if drive else []) + ([vbump.p] if vbump else [])
 
 
 @app.route("/params", methods=["GET", "POST"])

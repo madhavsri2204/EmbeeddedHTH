@@ -48,12 +48,16 @@ class NavResult:
     edges: np.ndarray = field(repr=False)
     raw_cmd: str = ""           # this frame's decision before debounce
     nonfloor: np.ndarray | None = field(default=None, repr=False)
+    near: float = 0.0           # fraction of the strip right in front of the robot that is not floor
+    motion: float = 0.0         # mean change vs the previous frame (0 = image frozen)
 
 
 class FloorNav:
     def __init__(self, params: NavParams | None = None):
         self.p = params or NavParams()
         self._floor = None
+        self._near = 0.0
+        self._prev_tiny = None
         self.reset()
 
     def reset(self):
@@ -97,6 +101,9 @@ class FloorNav:
             m2, c2 = self._fit(ref)
             self._floor = ((1 - a) * mean + a * m2, (1 - a) * cov + a * c2)
 
+        c0 = int(ws * (1 - p.corridor_frac) / 2)
+        self._near = float((dist2[hs - rh:hs, c0:ws - c0] > p.color_thresh ** 2).mean())
+
         mask = (dist2 > p.color_thresh ** 2).astype(np.uint8) * 255
         k = max(1, p.min_blob // 2)
         if k > 1:
@@ -124,6 +131,9 @@ class FloorNav:
         k = max(1, p.blur | 1)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = cv2.GaussianBlur(gray, (k, k), 0)
+        tiny = cv2.resize(gray, (80, 60), interpolation=cv2.INTER_AREA).astype(np.int16)
+        motion = 0.0 if self._prev_tiny is None else float(np.abs(tiny - self._prev_tiny).mean())
+        self._prev_tiny = tiny
         edges = cv2.Canny(gray, p.canny_lo, p.canny_hi)
         edges = cv2.dilate(edges, None)
 
@@ -159,7 +169,8 @@ class FloorNav:
             if self._pending_n >= max(1, p.hold_frames):
                 self._cmd = raw_cmd
                 self._pending, self._pending_n = None, 0
-        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor)
+        near = self._near if p.use_color else 0.0
+        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion)
 
     def debug_view(self, r: NavResult) -> np.ndarray:
         """Edges in white, not-floor pixels in red, reference strip outlined in yellow."""

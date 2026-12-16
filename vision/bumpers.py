@@ -1,9 +1,10 @@
-"""Limit switches used as front bumpers (Pi GPIO, internal pull-ups).
+"""Front bumpers: real limit switches, or virtual ones inferred from the camera.
 
-Wiring per switch: COM -> GND, NO -> GPIO. Pressed reads low.
+Limit switch wiring (optional): COM -> GND, NO -> GPIO. Pressed reads low.
     Left = GPIO17 (pin 11), Center = GPIO27 (pin 13), Right = GPIO22 (pin 15)
 Unwired pins read high (not pressed), so this is safe to enable before wiring.
 """
+from dataclasses import dataclass
 
 
 class Bumpers:
@@ -29,3 +30,54 @@ class Bumpers:
         for p in self.pins:
             self.lg.gpio_free(self.h, p)
         self.lg.gpiochip_close(self.h)
+
+
+@dataclass
+class VirtualBumperParams:
+    near_frac: float = 0.5      # bump if this much of the strip in front of the robot isn't floor
+    still_motion: float = 1.5   # image change below this counts as "not moving"
+    still_time: float = 0.6     # s of driving forward with a frozen image = stuck
+    arm_time: float = 0.5       # s of forward driving before the stuck check starts (ramp-up)
+
+
+class VirtualBumpers:
+    """Bumpers without switches: infer a collision from the camera.
+
+    - Contact: the strip right in front of the robot stops looking like floor.
+    - Stuck: the motors drive forward but the image hasn't changed for still_time s.
+    Call update() once per vision frame; Drive reads hit() like real bumpers.
+    """
+
+    def __init__(self, params=None):
+        self.p = params or VirtualBumperParams()
+        self._hit = None
+        self.reason = ""
+        self._fwd_since = None
+        self._still_since = None
+        self._contacts = []
+        self.want_relearn = False
+
+    def update(self, r, forward, now):
+        p = self.p
+        self._fwd_since = (self._fwd_since or now) if forward else None
+        moving = r.motion >= p.still_motion
+        self._still_since = None if moving or not forward else (self._still_since or now)
+        armed = forward and now - self._fwd_since >= p.arm_time
+        if r.near >= p.near_frac:
+            if self._hit is None:
+                # 3 contacts in 8 s usually means the floor itself changed (rug, tile), not 3 obstacles.
+                self._contacts = [t for t in self._contacts if now - t < 8] + [now]
+                if len(self._contacts) >= 3:
+                    self.want_relearn, self._contacts = True, []
+            self._hit, self.reason = "C", f"contact ({r.near:.0%} of the strip in front is not floor)"
+        elif armed and self._still_since is not None and now - self._still_since >= p.still_time:
+            self._hit, self.reason = "C", f"stuck (image frozen, motion {r.motion:.1f})"
+            self._still_since = None
+        else:
+            self._hit, self.reason = None, ""
+
+    def hit(self):
+        return self._hit
+
+    def close(self):
+        pass
