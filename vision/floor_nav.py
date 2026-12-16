@@ -1,7 +1,12 @@
-"""Edge-based free-floor navigation.
+"""Free-floor navigation from edges + floor appearance.
 
-For each image column, scan up from the bottom until the first edge is hit.
+For each image column, scan up from the bottom until the first obstacle pixel.
 That height approximates how much free floor lies ahead in that direction.
+
+Obstacle pixels are edges (outlines) OR pixels whose color doesn't match the floor.
+Edges alone miss large plain surfaces (a box or wall right in front of the robot has no
+edges inside it), so the floor's color is learned from the strip just in front of the
+robot and anything that looks different counts as an obstacle.
 """
 from dataclasses import dataclass, field
 
@@ -23,6 +28,12 @@ class NavParams:
     hysteresis: float = 0.05    # extra fraction of height needed to enter/leave F or B
     turn_margin: int = 15       # px the other side must win by to flip L <-> R
     hold_frames: int = 3        # frames a new command must persist before it is output
+    # Floor appearance
+    use_color: bool = True
+    color_thresh: float = 4.0   # color distance (in floor std-devs) above which it's not floor
+    color_adapt: float = 0.03   # how fast the floor model follows slow lighting changes
+    ref_frac: float = 0.15      # height of the reference strip (fraction of usable image)
+    min_blob: int = 7           # ignore non-floor specks smaller than this (px)
 
 
 @dataclass
@@ -34,17 +45,61 @@ class NavResult:
     free: np.ndarray = field(repr=False)
     edges: np.ndarray = field(repr=False)
     raw_cmd: str = ""           # this frame's decision before debounce
+    nonfloor: np.ndarray | None = field(default=None, repr=False)
 
 
 class FloorNav:
     def __init__(self, params: NavParams | None = None):
         self.p = params or NavParams()
+        self._floor = None
         self.reset()
 
     def reset(self):
         self._lcr = None
         self._cmd = None
         self._pending, self._pending_n = None, 0
+
+    def learn_floor(self):
+        """Forget the floor model; the next frame's reference strip becomes the floor."""
+        self._floor = None
+
+    _MIN_VAR = np.array([36.0, 9.0, 9.0], np.float32)  # Lab variance floor: tolerate lighting
+
+    def _fit(self, px):
+        mean = px.mean(axis=0)
+        cov = np.cov(px, rowvar=False) + np.diag(self._MIN_VAR)
+        return mean, cov
+
+    def _nonfloor(self, frame, usable_h):
+        """Mask (full size) of pixels that don't look like the learned floor."""
+        p = self.p
+        small = cv2.resize(frame, (frame.shape[1] // 2, frame.shape[0] // 2), interpolation=cv2.INTER_AREA)
+        lab = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32)
+        hs, ws = usable_h // 2, lab.shape[1]
+        rh = max(2, int(hs * p.ref_frac))
+        ref = lab[hs - rh:hs, int(ws * 0.3):int(ws * 0.7)].reshape(-1, 3)
+
+        if self._floor is None:
+            self._floor = self._fit(ref)
+        mean, cov = self._floor
+        icov = np.linalg.inv(cov)
+        d = lab - mean
+        dist2 = np.einsum("...i,ij,...j->...", d, icov, d)
+
+        # Follow slow lighting changes, but only while the reference strip still looks like floor,
+        # so an obstacle right in front of the robot can't be learned as floor.
+        dref = ref - mean
+        ref_dist2 = np.einsum("...i,ij,...j->...", dref, icov, dref)
+        if np.median(ref_dist2) < (0.5 * p.color_thresh) ** 2:
+            a = p.color_adapt
+            m2, c2 = self._fit(ref)
+            self._floor = ((1 - a) * mean + a * m2, (1 - a) * cov + a * c2)
+
+        mask = (dist2 > p.color_thresh ** 2).astype(np.uint8) * 255
+        k = max(1, p.min_blob // 2)
+        if k > 1:
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        return cv2.resize(mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST)
 
     def _decide(self, left, center, right, h):
         """Threshold rules with hysteresis around the currently active command."""
@@ -71,7 +126,9 @@ class FloorNav:
         edges = cv2.dilate(edges, None)
 
         h = edges.shape[0] - p.ignore_bottom
-        cols = edges[:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
+        nonfloor = self._nonfloor(frame, h) if p.use_color else None
+        obstacle = edges if nonfloor is None else cv2.bitwise_or(edges, nonfloor)
+        cols = obstacle[:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
         has_edge = cols.any(axis=0)
         free = np.where(has_edge, cols.argmax(axis=0), h).astype(np.float32)
 
@@ -95,7 +152,18 @@ class FloorNav:
             if self._pending_n >= max(1, p.hold_frames):
                 self._cmd = raw_cmd
                 self._pending, self._pending_n = None, 0
-        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd)
+        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor)
+
+    def debug_view(self, r: NavResult) -> np.ndarray:
+        """Edges in white, not-floor pixels in red, reference strip outlined in yellow."""
+        out = cv2.cvtColor(r.edges, cv2.COLOR_GRAY2BGR)
+        if r.nonfloor is not None:
+            out[r.nonfloor > 0] = np.maximum(out[r.nonfloor > 0], (0, 0, 200))
+            h, w = out.shape[:2]
+            uh = h - self.p.ignore_bottom
+            rh = max(4, int(uh * self.p.ref_frac))
+            cv2.rectangle(out, (int(w * 0.3), uh - rh), (int(w * 0.7), uh - 1), (0, 255, 255), 1)
+        return out
 
     def draw(self, frame: np.ndarray, r: NavResult, fps: float = 0.0) -> np.ndarray:
         out = frame.copy()

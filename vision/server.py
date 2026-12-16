@@ -1,4 +1,4 @@
-﻿"""Live view + tuning for the navigation vision, optionally driving the motors.
+"""Live view + tuning for the navigation vision, optionally driving the motors.
 
 Run on the Pi:   python3 vision/server.py --drive gpio
 Open in browser: http://<pi-ip>:8000   (motors stay stopped until you press START)
@@ -41,7 +41,7 @@ def log_decision(r, fps):
 
 cam = Camera(int(args.src) if args.src.isdigit() else args.src)
 nav = FloorNav(NavParams())
-state = {"jpeg": None, "result": None, "fps": 0.0}
+state = {"jpeg": None, "result": None, "fps": 0.0, "raw": None}
 lock = threading.Lock()
 
 drive = pilot = None
@@ -110,7 +110,7 @@ def worker():
             log_decision(r, fps)
             last_cmd, last_log = r.cmd, now
         view = nav.draw(frame, r, fps)
-        both = np.hstack([view, cv2.cvtColor(r.edges, cv2.COLOR_GRAY2BGR)])
+        both = np.hstack([view, nav.debug_view(r)])
         if args.record:
             if writer is None:
                 writer = cv2.VideoWriter(args.record, cv2.VideoWriter_fourcc(*"MJPG"),
@@ -121,6 +121,7 @@ def worker():
             if ok:
                 state["jpeg"] = jpg.tobytes()
             state["result"] = r
+            state["raw"] = frame
             state["fps"] = fps
 
 
@@ -137,6 +138,7 @@ button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-ra
 <div id=dbox style=display:none><button id=go onclick="fetch('/drive?on=1',{method:'POST'})">START</button>
 <button id=stop onclick="fetch('/drive?on=0',{method:'POST'})">STOP (space)</button>
 <span id=drv></span></div>
+<button style=background:#2563eb onclick="fetch('/learn_floor',{method:'POST'})">LEARN FLOOR</button>
 <img id=view><div id=ctl></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
@@ -145,7 +147,7 @@ next();
 document.onkeydown=e=>{if(e.code==='Space'){e.preventDefault();fetch('/drive?on=0',{method:'POST'})}};
 const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
 forward_frac:[0,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
-hold_frames:[1,15]},
+hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Detour:{detour:[0,1,1],extra_turn:[0,1],pass_time:[0,3],heading_gain:[0,5],back_time:[0,2],max_retries:[0,10,1],watchdog_s:[0.1,2],
@@ -208,11 +210,28 @@ def status():
     return jsonify(out)
 
 
+@app.route("/learn_floor", methods=["POST"])
+def learn_floor():
+    nav.learn_floor()
+    print(f"{time.strftime('%H:%M:%S')}  FLOOR model re-learned", flush=True)
+    return jsonify(ok=True)
+
+
+@app.route("/raw.jpg")
+def raw_jpg():
+    with lock:
+        f = state["raw"]
+    ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 92]) if f is not None else (False, None)
+    return Response(jpg.tobytes() if ok else b"", mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.route("/drive", methods=["POST"])
 def drive_ctl():
     if not drive:
         return jsonify(error="start the server with --drive gpio or --drive dry"), 400
     on = request.args.get("on") == "1"
+    if on:
+        nav.learn_floor()
     drive.enable(on)
     print(f"{time.strftime('%H:%M:%S')}  DRIVE {'START' if on else 'STOP'}", flush=True)
     return jsonify(enabled=drive.enabled)
