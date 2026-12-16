@@ -105,9 +105,14 @@ class AirMonitor:
                     sensor.device_reset()
                     self.serial = sensor.serial_number()
                     sensor.start()
-                    self.error = "warming up (CO2 needs ~1 min)"
+                    started, self.error = time.monotonic(), "warming up (CO2 needs ~1 min)"
+                    last_data = None
                 if sensor.data_ready():
                     self.latest, self.updated, self.error = sensor.read(), time.monotonic(), ""
+                    last_data = self.updated
+                elif time.monotonic() - (last_data or started) > 10:
+                    # e.g. hot-plugged: the start command arrived while the sensor was still booting
+                    raise OSError("no data for 10 s, restarting the sensor")
                 time.sleep(self.period)
             except OSError as e:
                 self.error = f"sensor not responding: {e}"
