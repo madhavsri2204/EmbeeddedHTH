@@ -69,9 +69,16 @@ space bar stops them immediately. They also stop if vision stalls for 0.5 s
 - Speed: `max_speed` caps forward speed. Auto speed slows down as the free floor
   ahead shrinks. Speeds map to PWM `min_duty`..`max_duty` (0.30..0.60 for a 12 V
   supply). The motors speed up gently (`accel`) and slow down quickly (`decel`).
-- Detour: pivot away from the obstacle, drive forward `pass_time`, then pivot back
-  to the original heading. If the obstacle shows up again while turning back, the
-  robot turns away and drives further. It keeps the original heading afterwards.
+- Stop-and-go (default): the robot stands still for `settle_time` so the camera gets
+  sharp frames, then takes one short step: forward if the whole path is clear, otherwise
+  a pivot toward the more open side. A forward step stops early the moment the path
+  stops looking clear. After a contact or getting stuck it reverses one step and turns
+  away. It **halts** (press START again) after `max_turn_steps` without a clear path
+  or `max_recoveries` failed recoveries in a row.
+- Bumpers: without limit switches, `--bumpers virtual` (default) infers contact from the
+  camera (the strip right in front stops looking like floor) and "stuck" (the image
+  doesn't change over forward steps). Real switches: `--bumpers 17,27,22`.
+- START re-learns the floor color, so point the robot at clear floor before pressing it.
 - If the robot drifts while driving straight, adjust `trim`. If one side spins the
   wrong way, set `invert_left` or `invert_right`.
 

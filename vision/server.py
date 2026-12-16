@@ -47,6 +47,7 @@ state = {"jpeg": None, "result": None, "fps": 0.0, "raw": None}
 lock = threading.Lock()
 
 drive = pilot = vbump = None
+last_halt = ""
 if args.drive != "off":
     if args.drive == "gpio":
         from motors import L298N
@@ -89,20 +90,26 @@ def update_drive(r, h, now):
         return
     bump = drive.bump
     if vbump:
-        vbump.update(r, drive.duty[0] > 0 and drive.duty[1] > 0, now)
-        bump = vbump.hit()
-        if bump and pilot.state not in ("BUMP_BACK", "BUMP_TURN"):
-            print(f"{time.strftime('%H:%M:%S')}  VIRTUAL BUMP: {vbump.reason}", flush=True)
-        if vbump.want_relearn:
-            vbump.want_relearn = False
-            nav.learn_floor()
-            print(f"{time.strftime('%H:%M:%S')}  FLOOR re-learned (repeated contact: floor probably changed)", flush=True)
+        # In stop-and-go mode the pilot checks "stuck" per step; the continuous check would misfire on pauses.
+        vbump.update(r, drive.duty[0] > 0 and drive.duty[1] > 0 and not pilot.p.step_mode, now)
+        bump = bump or vbump.hit()
     before = pilot.state
     left, right = pilot.update(r, h, now, bump)
     drive.command(left, right, now)
+    if pilot.just_settled:
+        nav.reset()     # decide from settled (sharp) frames only
     if pilot.state != before:
-        print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}"
-              f"   side {pilot.side}  heading {drive.heading:+.2f}  retries {pilot.retries}", flush=True)
+        why = ""
+        if pilot.state in ("BACK", "BACKUP"):
+            why = pilot.stuck_reason or (vbump.reason if vbump and vbump.hit() else f"bumper {bump}")
+        print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}   side {pilot.side}"
+              f"  C={r.center:.0f}  {why}", flush=True)
+    if pilot.state == "HALT":
+        global last_halt
+        last_halt = pilot.halt_reason
+        drive.enable(False)
+        print(f"{time.strftime('%H:%M:%S')}  HALT: {pilot.halt_reason}. Reposition the robot and press START.",
+              flush=True)
 
 
 def worker():
@@ -116,7 +123,7 @@ def worker():
         if frame is None:
             continue
         r = nav.process(frame)
-        now = time.time()
+        now = time.monotonic()
         if drive:
             update_drive(r, frame.shape[0] - nav.p.ignore_bottom, now)
         if last is not None:
@@ -164,12 +171,14 @@ i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
 next();
 document.onkeydown=e=>{if(e.code==='Space'){e.preventDefault();fetch('/drive?on=0',{method:'POST'})}};
 const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
-forward_frac:[0,1],corridor_frac:[0.2,1],corridor_pct:[0,50,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
+forward_frac:[0,1],corridor_frac:[0.2,1],corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
 hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Bumpers:{near_frac:[0.1,1],still_motion:[0,10],still_time:[0.2,3],arm_time:[0,2]},
-Detour:{detour:[0,1,1],max_turn:[0.3,5],bump_turn:[0,3],force_time:[0,4],extra_turn:[0,1],pass_time:[0,3],heading_gain:[0,5],back_time:[0,2],max_retries:[0,10,1],watchdog_s:[0.1,2],
+Step:{step_mode:[0,1,1],step_time:[0.1,1.5],turn_step:[0.1,1.5],back_step:[0.1,1.5],settle_time:[0.1,2],
+settle_discard:[0,1],step_still:[0,15],bump_turn_steps:[0,6,1],flip_after:[1,20,1],max_turn_steps:[2,40,1],max_recoveries:[1,10,1]},
+Safety:{watchdog_s:[0.1,2],reverse_dwell:[0,1],max_turn:[0.3,5],back_time:[0,2],extra_turn:[0,1],
 invert_left:[0,1,1],invert_right:[0,1,1]}};
 fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){
 if(!(k in p))continue;const [a,b,st]=G[g][k];const r=b-a;
@@ -181,7 +190,7 @@ oninput="this.nextElementSibling.textContent=this.value;fetch('/params?${k}='+th
 setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{cmd.textContent=
 `-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
 if(s.drive){dbox.style.display='';const d=s.drive;drv.textContent=(d.enabled?'RUNNING':'STOPPED')+
-`  ${d.state}  duty L ${d.duty[0]} R ${d.duty[1]}  heading ${d.heading}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion}`;
+`  ${d.state} ${d.phase}  duty L ${d.duty[0]} R ${d.duty[1]}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion} step-change ${d.step_change}`+(d.halt?'  HALTED: '+d.halt:'');
 drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
 const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
 pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';}),300);
@@ -223,11 +232,13 @@ def status():
                right=round(r.right), fps=round(fps, 1), power=power)
     if drive:
         out["drive"] = dict(enabled=drive.enabled, state=pilot.state,
-                            duty=[round(d, 2) for d in drive.duty],
+                             duty=[round(d, 2) for d in drive.duty],
                             heading=round(drive.heading, 2),
                             watchdog=drive.enabled and drive.watchdog_tripped(),
                             bump=drive.bump, bump_reason=vbump.reason if vbump else "",
-                            near=round(r.near, 2), motion=round(r.motion, 1))
+                            near=round(r.near, 2), motion=round(r.motion, 1), phase=pilot.phase,
+                            step_change=None if pilot.step_change is None else round(pilot.step_change, 1),
+                            halt=last_halt)
     return jsonify(out)
 
 
@@ -252,6 +263,8 @@ def drive_ctl():
         return jsonify(error="start the server with --drive gpio or --drive dry"), 400
     on = request.args.get("on") == "1"
     if on:
+        global last_halt
+        last_halt = ""
         nav.learn_floor()
     drive.enable(on)
     print(f"{time.strftime('%H:%M:%S')}  DRIVE {'START' if on else 'STOP'}", flush=True)
@@ -262,12 +275,29 @@ def param_groups():
     return [nav.p] + ([pilot.p, drive.p] if drive else []) + ([vbump.p] if vbump else [])
 
 
+# Hard limits for safety-relevant parameters; anything else must just be a finite number.
+LIMITS = {"min_duty": (0.0, 0.8), "max_duty": (0.0, 0.8), "accel": (0.2, 5.0), "decel": (0.5, 15.0),
+          "watchdog_s": (0.1, 2.0), "reverse_dwell": (0.0, 1.0), "trim": (-0.3, 0.3),
+          "max_speed": (0.0, 1.0), "turn_speed": (0.0, 1.0), "back_speed": (0.0, 1.0)}
+
+
 @app.route("/params", methods=["GET", "POST"])
 def params():
+    import math
     for k, v in request.args.items():
+        try:
+            val = float(v)
+        except ValueError:
+            return jsonify(error=f"{k}: not a number"), 400
+        if not math.isfinite(val):
+            return jsonify(error=f"{k}: not finite"), 400
+        lo, hi = LIMITS.get(k, (-1e9, 1e9))
+        val = min(hi, max(lo, val))
         for p in param_groups():
             if hasattr(p, k):
-                setattr(p, k, type(getattr(p, k))(float(v)))
+                setattr(p, k, type(getattr(p, k))(val))
+    if drive and drive.p.min_duty > drive.p.max_duty:
+        drive.p.min_duty = drive.p.max_duty
     out = {}
     for p in param_groups():
         out.update(vars(p))

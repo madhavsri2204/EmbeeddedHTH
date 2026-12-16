@@ -23,7 +23,7 @@ class NavParams:
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
     forward_frac: float = 0.45  # corridor free height above this -> go forward
     corridor_frac: float = 0.6  # width of the robot's path (fraction of image, centered)
-    corridor_pct: int = 15      # low percentile of free heights in the corridor (0 = min)
+    corridor_min_cols: int = 2  # obstacles at least this many sampled columns wide block the path
     blocked_frac: float = 0.20  # all sides below this -> back up
     # Smoothing (see FloorNav.process)
     smooth_alpha: float = 0.4   # EMA weight of the newest frame for L/C/R (1 = no smoothing)
@@ -32,7 +32,7 @@ class NavParams:
     hold_frames: int = 3        # frames a new command must persist before it is output
     # Floor appearance
     use_color: bool = True
-    color_thresh: float = 5.0   # color distance (in floor std-devs) above which it's not floor
+    color_thresh: float = 4.0   # color distance (in floor std-devs) above which it's not floor
     color_adapt: float = 0.03   # how fast the floor model follows slow lighting changes
     ref_frac: float = 0.15      # height of the reference strip (fraction of usable image)
     min_blob: int = 7           # ignore non-floor specks smaller than this (px)
@@ -50,6 +50,7 @@ class NavResult:
     nonfloor: np.ndarray | None = field(default=None, repr=False)
     near: float = 0.0           # fraction of the strip right in front of the robot that is not floor
     motion: float = 0.0         # mean change vs the previous frame (0 = image frozen)
+    tiny: np.ndarray | None = field(default=None, repr=False)  # 80x60 blurred gray of this frame
 
 
 class FloorNav:
@@ -149,7 +150,10 @@ class FloorNav:
         # so an obstacle covering part of the path still counts.
         c = len(free) * (1 - p.corridor_frac) / 2
         corridor = free[int(c):max(int(c) + 1, int(round(len(free) - c)))]
-        center = np.percentile(corridor, max(0, min(100, p.corridor_pct)))
+        # Nearest obstacle that is at least corridor_min_cols wide (narrower dips are noise).
+        k = max(1, min(p.corridor_min_cols, len(corridor)))
+        widths = np.lib.stride_tricks.sliding_window_view(corridor, k).max(axis=1)
+        center = float(widths.min())
         raw = np.array([free[:n].mean(), center, free[2 * n:].mean()])
 
         a = min(1.0, max(0.01, p.smooth_alpha))
@@ -170,7 +174,7 @@ class FloorNav:
                 self._cmd = raw_cmd
                 self._pending, self._pending_n = None, 0
         near = self._near if p.use_color else 0.0
-        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion)
+        return NavResult(self._cmd, left, center, right, free, edges, raw_cmd, nonfloor, near, motion, tiny)
 
     def debug_view(self, r: NavResult) -> np.ndarray:
         """Edges in white, not-floor pixels in red, reference strip outlined in yellow."""

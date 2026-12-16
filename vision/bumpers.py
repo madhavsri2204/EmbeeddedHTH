@@ -55,9 +55,7 @@ class VirtualBumpers:
         self.reason = ""
         self._fwd_since = None
         self._still_since = None
-        self._contacts = []
         self._motion = deque(maxlen=9)  # ~0.5 s of frames; median ignores single noisy frames
-        self.want_relearn = False
 
     def update(self, r, forward, now):
         p = self.p
@@ -67,11 +65,6 @@ class VirtualBumpers:
         self._still_since = None if moving or not forward else (self._still_since or now)
         armed = forward and now - self._fwd_since >= p.arm_time
         if r.near >= p.near_frac:
-            if self._hit is None:
-                # 3 contacts in 8 s usually means the floor itself changed (rug, tile), not 3 obstacles.
-                self._contacts = [t for t in self._contacts if now - t < 8] + [now]
-                if len(self._contacts) >= 3:
-                    self.want_relearn, self._contacts = True, []
             self._hit, self.reason = "C", f"contact ({r.near:.0%} of the strip in front is not floor)"
         elif armed and self._still_since is not None and now - self._still_since >= p.still_time:
             self._hit, self.reason = "C", f"stuck (image frozen, motion {r.motion:.1f})"
