@@ -255,7 +255,7 @@ man.textContent=manualOn?'EXIT MANUAL':'MANUAL';if(!manualOn)release();
 drv.textContent=(d.manual?'MANUAL':d.enabled?'RUNNING':'STOPPED')+
 `  ${d.state} ${d.phase}  duty L ${d.duty[0]} R ${d.duty[1]}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion} step-change ${d.step_change}`+(d.halt?'  HALTED: '+d.halt:'');
 drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
-if(s.fan!=null){fanbox.style.display=';fanlvl.textContent=s.fan+'%'}
+if(s.fan!=null){fanbox.style.display='';fanlvl.textContent=s.fan+'%'}
 const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
 pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';
 if(s.air){const v=s.air.values,f=(x,u,d=1)=>x==null?'--':x.toFixed(d)+u;
