@@ -4,6 +4,7 @@ Limit switch wiring (optional): COM -> GND, NO -> GPIO. Pressed reads low.
     Left = GPIO17 (pin 11), Center = GPIO27 (pin 13), Right = GPIO22 (pin 15)
 Unwired pins read high (not pressed), so this is safe to enable before wiring.
 """
+from collections import deque
 from dataclasses import dataclass
 
 
@@ -35,7 +36,7 @@ class Bumpers:
 @dataclass
 class VirtualBumperParams:
     near_frac: float = 0.5      # bump if this much of the strip in front of the robot isn't floor
-    still_motion: float = 1.5   # image change below this counts as "not moving"
+    still_motion: float = 2.5   # median image change below this counts as "not moving"
     still_time: float = 0.6     # s of driving forward with a frozen image = stuck
     arm_time: float = 0.5       # s of forward driving before the stuck check starts (ramp-up)
 
@@ -55,12 +56,14 @@ class VirtualBumpers:
         self._fwd_since = None
         self._still_since = None
         self._contacts = []
+        self._motion = deque(maxlen=9)  # ~0.5 s of frames; median ignores single noisy frames
         self.want_relearn = False
 
     def update(self, r, forward, now):
         p = self.p
         self._fwd_since = (self._fwd_since or now) if forward else None
-        moving = r.motion >= p.still_motion
+        self._motion.append(r.motion)
+        moving = sorted(self._motion)[len(self._motion) // 2] >= p.still_motion
         self._still_since = None if moving or not forward else (self._still_since or now)
         armed = forward and now - self._fwd_since >= p.arm_time
         if r.near >= p.near_frac:
