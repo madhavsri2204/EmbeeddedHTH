@@ -21,7 +21,9 @@ class NavParams:
     blur: int = 7               # odd kernel size
     step: int = 4               # column sampling step (px)
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
-    forward_frac: float = 0.45  # center free height above this -> go forward
+    forward_frac: float = 0.45  # corridor free height above this -> go forward
+    corridor_frac: float = 0.6  # width of the robot's path (fraction of image, centered)
+    corridor_pct: int = 15      # low percentile of free heights in the corridor (0 = min)
     blocked_frac: float = 0.20  # all sides below this -> back up
     # Smoothing (see FloorNav.process)
     smooth_alpha: float = 0.4   # EMA weight of the newest frame for L/C/R (1 = no smoothing)
@@ -63,7 +65,7 @@ class FloorNav:
         """Forget the floor model; the next frame's reference strip becomes the floor."""
         self._floor = None
 
-    _MIN_VAR = np.array([36.0, 9.0, 9.0], np.float32)  # Lab variance floor: tolerate lighting
+    _MIN_VAR = np.array([225.0, 9.0, 9.0], np.float32)  # Lab variance floor: tolerate reflections/shading
 
     def _fit(self, px):
         mean = px.mean(axis=0)
@@ -133,7 +135,12 @@ class FloorNav:
         free = np.where(has_edge, cols.argmax(axis=0), h).astype(np.float32)
 
         n = len(free) // 3
-        raw = np.array([free[:n].mean(), free[n:2 * n].mean(), free[2 * n:].mean()])
+        # Center = how far the robot's whole path is clear, not the average of the middle third,
+        # so an obstacle covering part of the path still counts.
+        c = len(free) * (1 - p.corridor_frac) / 2
+        corridor = free[int(c):max(int(c) + 1, int(round(len(free) - c)))]
+        center = np.percentile(corridor, max(0, min(100, p.corridor_pct)))
+        raw = np.array([free[:n].mean(), center, free[2 * n:].mean()])
 
         a = min(1.0, max(0.01, p.smooth_alpha))
         self._lcr = raw if self._lcr is None else a * raw + (1 - a) * self._lcr
@@ -176,6 +183,9 @@ class FloorNav:
         third = w // 3
         cv2.line(out, (third, 0), (third, h), (255, 255, 0), 1)
         cv2.line(out, (2 * third, 0), (2 * third, h), (255, 255, 0), 1)
+        c = int(w * (1 - self.p.corridor_frac) / 2)
+        for x in (c, w - c):
+            cv2.line(out, (x, h - 1), (x, h - 25), (255, 0, 255), 2)
         if self.p.ignore_bottom:
             cv2.line(out, (0, base), (w, base), (0, 0, 255), 1)
         raw = "" if r.raw_cmd in ("", r.cmd) else f" (raw {r.raw_cmd})"
