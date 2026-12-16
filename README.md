@@ -89,3 +89,18 @@ space bar stops them immediately. They also stop if vision stalls for 0.5 s
 
 **First run:** lift the robot so the wheels are off the ground, and keep a hand on
 the power switch.
+
+## Air sensor (SEN63C, e.g. from IKEA ALPSTUGA)
+
+Pure-Python I2C driver in `vision/sen63c.py` (ported from Sensirion's drivers, no extra
+packages). Wiring to the Pi header: SDA → pin 3 (GPIO2), SCL → pin 5 (GPIO3),
+VDD → 3.3 V (pin 1), GND → pin 6. I2C must be enabled (`dtparam=i2c_arm=on`).
+
+```bash
+/usr/sbin/i2cdetect -y 1          # the sensor shows up as 6b
+python3 vision/sen63c.py           # print readings once per second
+```
+
+The server reads it automatically (`--air auto`) and shows PM2.5, PM10, CO2, humidity and
+temperature at the top of the web page, and logs them every 30 s. CO2 needs about a
+minute to settle after power-up.
