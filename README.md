@@ -81,7 +81,7 @@ space bar stops them immediately. They also stop if vision stalls for 0.5 s
 - START re-learns the floor color, so point the robot at clear floor before pressing it.
 - Manual driving: press **MANUAL**, then hold the arrow buttons or arrow keys / WASD.
   Releasing stops the robot (it also stops if the page stops sending for 0.6 s).
-  **STOP** / space leaves manual mode. Virtual bumpers still block forward motion.
+  **STOP** / space leaves manual mode. Manual driving has full control: the bumpers don't block it, so it can push into things (autonomous driving keeps the bumpers).
 - The path checked for obstacles is a trapezoid (`corridor_frac` wide at the bottom,
   `corridor_top` at the top), so far-away objects off to the side don't block it.
 - If the robot drifts while driving straight, adjust `trim`. If one side spins the

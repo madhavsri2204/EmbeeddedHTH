@@ -166,6 +166,7 @@ class Drive:
         self.last_cmd = 0.0
         self.bumpers = None     # optional Bumpers; checked every loop tick
         self.bump = None        # last bumper hit: 'L', 'C', 'R' or None
+        self.bump_guard = True  # False = bumpers don't block forward (manual driving has full control)
         self._zero_since = [0.0, 0.0]
         self._last_dir = [0, 0]
         self.running = True
@@ -215,7 +216,7 @@ class Drive:
             if not self.enabled:
                 return
             tgt = [0.0, 0.0] if self.watchdog_tripped(now) else list(self.target)
-            if self.bump:
+            if self.bump and self.bump_guard:
                 # Bumper pressed: no wheel may keep driving forward (whatever was requested), no ramp.
                 tgt = [min(0.0, x) for x in tgt]
                 self.speed = [min(0.0, s) for s in self.speed]

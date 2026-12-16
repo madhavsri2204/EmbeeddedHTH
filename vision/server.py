@@ -343,6 +343,7 @@ def drive_ctl():
         return jsonify(error="start the server with --drive gpio or --drive dry"), 400
     on = request.args.get("on") == "1"
     manual["on"] = False
+    drive.bump_guard = True
     if on:
         global last_halt
         last_halt = ""
@@ -381,6 +382,7 @@ def manual_ctl():
     if "on" in request.args:
         on = request.args["on"] == "1"
         manual.update(on=on, l=0.0, r=0.0)
+        drive.bump_guard = not on     # manual driving overrides the bumpers
         pilot.reset()
         drive.enable(on)
         print(f"{time.strftime('%H:%M:%S')}  MANUAL {'ON' if on else 'OFF'}", flush=True)
