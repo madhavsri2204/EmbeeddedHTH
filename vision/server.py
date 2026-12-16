@@ -5,6 +5,7 @@ Open in browser: http://<pi-ip>:8000   (motors stay stopped until you press STAR
 """
 import argparse
 import atexit
+import os
 import signal
 import sys
 import threading
@@ -28,6 +29,8 @@ ap.add_argument("--log", choices=["change", "all", "off"], default="change",
 ap.add_argument("--drive", choices=["off", "gpio", "dry"], default="off",
                 help="gpio = drive the L298N from the Pi, dry = simulate (no GPIO)")
 ap.add_argument("--pins", default="12,5,6,13,20,26", help="BCM pins ENA,IN1,IN2,ENB,IN3,IN4")
+ap.add_argument("--air", choices=["auto", "on", "off"], default="auto",
+                help="SEN63C air sensor on I2C bus 1: auto = use it if /dev/i2c-1 exists")
 ap.add_argument("--bumpers", default="virtual",
                 help="virtual (camera-based), off, or BCM pins of left,center,right limit switches e.g. 17,27,22")
 args = ap.parse_args()
@@ -70,6 +73,27 @@ if args.drive != "off":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
 power = {"undervolt_now": False, "undervolt_seen": False}
+
+air = None
+if args.air == "on" or (args.air == "auto" and os.path.exists("/dev/i2c-1")):
+    from sen63c import AirMonitor
+    air = AirMonitor()
+
+
+def air_logger():
+    last_err = None
+    while True:
+        time.sleep(30)
+        st = air.status()
+        v = st["values"]
+        if v:
+            fmt = lambda x, d=1: "--" if x is None else f"{x:.{d}f}"
+            print(f"{time.strftime('%H:%M:%S')}  AIR  PM2.5 {fmt(v['pm2_5'])}  PM10 {fmt(v['pm10'])} ug/m3  "
+                  f"CO2 {v['co2'] if v['co2'] is not None else '--'} ppm  RH {fmt(v['rh'])}%  T {fmt(v['temp'])}C",
+                  flush=True)
+        if st["error"] != last_err and st["error"]:
+            print(f"{time.strftime('%H:%M:%S')}  AIR  {st['error']}", flush=True)
+        last_err = st["error"]
 
 
 def power_monitor():
@@ -170,6 +194,7 @@ button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-ra
 </head><body>
 <h2>Floor-nav live view <span id=cmd></span></h2>
 <div id=pwr style="color:#f87171;font-weight:bold"></div>
+<div id=air style="font-size:20px;margin:4px 0;font-family:monospace"></div>
 <div id=dbox style=display:none><button id=go onclick="fetch('/drive?on=1',{method:'POST'})">START</button>
 <button id=stop onclick="fetch('/drive?on=0',{method:'POST'})">STOP (space)</button>
 <button id=man style=background:#9333ea onclick="fetch('/manual?on='+(manualOn?0:1),{method:'POST'})">MANUAL</button>
@@ -223,7 +248,11 @@ drv.textContent=(d.manual?'MANUAL':d.enabled?'RUNNING':'STOPPED')+
 `  ${d.state} ${d.phase}  duty L ${d.duty[0]} R ${d.duty[1]}`+(d.watchdog?'  WATCHDOG: no vision!':'')+(d.bump?'  BUMP '+d.bump+' '+d.bump_reason:'')+`  near ${d.near} motion ${d.motion} step-change ${d.step_change}`+(d.halt?'  HALTED: '+d.halt:'');
 drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}
 const pw=s.power||{};pwr.textContent=pw.undervolt_now?'UNDER-VOLTAGE NOW: Pi power is sagging!':
-pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';}),300);
+pw.undervolt_seen?'Under-voltage happened since boot (check Pi power supply)':'';
+if(s.air){const v=s.air.values,f=(x,u,d=1)=>x==null?'--':x.toFixed(d)+u;
+air.textContent='AIR  '+(v?`PM2.5 ${f(v.pm2_5,' ug/m3')}  PM10 ${f(v.pm10,' ug/m3')}  CO2 ${v.co2==null?'--':v.co2+' ppm'}  `+
+`RH ${f(v.rh,'%')}  T ${f(v.temp,' C')}  (PM1 ${f(v.pm1,'')} PM4 ${f(v.pm4,'')})`:'')+(s.air.error?'  ['+s.air.error+']':'');
+air.style.color=!v?'#aaa':v.pm2_5>35||v.co2>1500?'#f87171':v.pm2_5>12||v.co2>1000?'#facc15':'#4ade80'}}),300);
 </script></body></html>"""
 
 
@@ -260,6 +289,8 @@ def status():
         return jsonify(cmd=None)
     out = dict(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
                right=round(r.right), fps=round(fps, 1), power=power)
+    if air:
+        out["air"] = air.status()
     if drive:
         out["drive"] = dict(enabled=drive.enabled, state=pilot.state,
                              duty=[round(d, 2) for d in drive.duty],
@@ -366,4 +397,6 @@ if __name__ == "__main__":
     print(f"Live view: http://localhost:{args.port}   (Ctrl+C to stop)", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=power_monitor, daemon=True).start()
+    if air:
+        threading.Thread(target=air_logger, daemon=True).start()
     app.run(host="0.0.0.0", port=args.port, threaded=True)
