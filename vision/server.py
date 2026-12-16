@@ -1,9 +1,12 @@
-"""Live view + tuning for the navigation vision.
+﻿"""Live view + tuning for the navigation vision, optionally driving the motors.
 
-Run on the Pi:   python3 vision/server.py
-Open in browser: http://<pi-ip>:8000
+Run on the Pi:   python3 vision/server.py --drive gpio
+Open in browser: http://<pi-ip>:8000   (motors stay stopped until you press START)
 """
 import argparse
+import atexit
+import signal
+import sys
 import threading
 import time
 
@@ -13,6 +16,8 @@ from flask import Flask, Response, jsonify, request
 
 from camera import Camera
 from floor_nav import FloorNav, NavParams
+from motors import Drive, DryRunMotors, MotorParams
+from pilot import Pilot
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--src", default="0", help="camera index or video file")
@@ -20,6 +25,9 @@ ap.add_argument("--port", type=int, default=8000)
 ap.add_argument("--record", help="also save raw frames to this .avi file (replay with --src)")
 ap.add_argument("--log", choices=["change", "all", "off"], default="change",
                 help="print nav decisions: on change (default), every 0.5 s, or never")
+ap.add_argument("--drive", choices=["off", "gpio", "dry"], default="off",
+                help="gpio = drive the L298N from the Pi, dry = simulate (no GPIO)")
+ap.add_argument("--pins", default="12,5,6,13,20,26", help="BCM pins ENA,IN1,IN2,ENB,IN3,IN4")
 args = ap.parse_args()
 
 CMD_TEXT = {"F": "FORWARD   ^", "L": "TURN LEFT <", "R": "TURN RIGHT>", "B": "BACK UP   v"}
@@ -36,6 +44,30 @@ nav = FloorNav(NavParams())
 state = {"jpeg": None, "result": None, "fps": 0.0}
 lock = threading.Lock()
 
+drive = pilot = None
+if args.drive != "off":
+    if args.drive == "gpio":
+        from motors import L298N
+        motors = L298N(tuple(int(x) for x in args.pins.split(",")))
+    else:
+        motors = DryRunMotors()
+    drive = Drive(motors, MotorParams())
+    pilot = Pilot(drive, nav.p)
+    atexit.register(drive.close)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+
+def update_drive(r, h, now):
+    if not drive.enabled:
+        pilot.reset()
+        return
+    before = pilot.state
+    left, right = pilot.update(r, h, now)
+    drive.command(left, right, now)
+    if pilot.state != before:
+        print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}"
+              f"   side {pilot.side}  heading {drive.heading:+.2f}  retries {pilot.retries}", flush=True)
+
 
 def worker():
     writer = None
@@ -49,6 +81,8 @@ def worker():
             continue
         r = nav.process(frame)
         now = time.time()
+        if drive:
+            update_drive(r, frame.shape[0] - nav.p.ignore_bottom, now)
         if last is not None:
             dt = now - last
             avg_dt = dt if avg_dt is None else 0.9 * avg_dt + 0.1 * dt
@@ -76,22 +110,39 @@ app = Flask(__name__)
 
 PAGE = """<!doctype html><html><head><title>HTH Nav</title>
 <style>body{font-family:sans-serif;background:#111;color:#eee}img{width:100%;max-width:960px}
-label{display:inline-block;width:130px}input{width:300px}</style></head><body>
+label{display:inline-block;width:130px}input{width:300px}h3{margin:14px 0 4px}
+button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-radius:6px;color:#fff}
+#go{background:#16a34a}#stop{background:#dc2626;font-weight:bold}#drv{font-family:monospace}</style>
+</head><body>
 <h2>Floor-nav live view <span id=cmd></span></h2>
+<div id=dbox style=display:none><button id=go onclick="fetch('/drive?on=1',{method:'POST'})">START</button>
+<button id=stop onclick="fetch('/drive?on=0',{method:'POST'})">STOP (space)</button>
+<span id=drv></span></div>
 <img id=view><div id=ctl></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
 i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
 next();
-const P={canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
+document.onkeydown=e=>{if(e.code==='Space'){e.preventDefault();fetch('/drive?on=0',{method:'POST'})}};
+const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
 forward_frac:[0,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
-hold_frames:[1,15]};
-fetch('/params').then(r=>r.json()).then(p=>{for(const k in P){const [a,b]=P[k];
-const s=(b<=1)?0.01:1;ctl.innerHTML+=`<div><label>${k}</label><input type=range min=${a} max=${b}
-step=${s} value=${p[k]} oninput="this.nextElementSibling.textContent=this.value;
-fetch('/params?${k}='+this.value,{method:'POST'})"><span>${p[k]}</span></div>`}});
-setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>cmd.textContent=
-`-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`),300);
+hold_frames:[1,15]},
+Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
+min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
+Detour:{detour:[0,1,1],extra_turn:[0,1],pass_time:[0,3],heading_gain:[0,5],back_time:[0,2],max_retries:[0,10,1],watchdog_s:[0.1,2],
+invert_left:[0,1,1],invert_right:[0,1,1]}};
+fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){
+if(!(k in p))continue;const [a,b,st]=G[g][k];const r=b-a;
+const s=st||(Number.isInteger(a)&&Number.isInteger(b)&&r>=10?1:r<=2?0.01:r<=5?0.05:0.1);
+const v=typeof p[k]==='boolean'?+p[k]:p[k];
+h+=`<div><label>${k}</label><input type=range min=${a} max=${b} step=${s} value=${v}
+oninput="this.nextElementSibling.textContent=this.value;fetch('/params?${k}='+this.value,{method:'POST'})">
+<span>${v}</span></div>`}if(h)ctl.innerHTML+=`<h3>${g}</h3>`+h}});
+setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{cmd.textContent=
+`-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
+if(s.drive){dbox.style.display='';const d=s.drive;drv.textContent=(d.enabled?'RUNNING':'STOPPED')+
+`  ${d.state}  duty L ${d.duty[0]} R ${d.duty[1]}  heading ${d.heading}`+(d.watchdog?'  WATCHDOG: no vision!':'');
+drv.style.color=d.watchdog?'#f87171':d.enabled?'#4ade80':'#aaa'}}),300);
 </script></body></html>"""
 
 
@@ -126,17 +177,40 @@ def status():
         r, fps = state["result"], state["fps"]
     if r is None:
         return jsonify(cmd=None)
-    return jsonify(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
-                   right=round(r.right), fps=round(fps, 1))
+    out = dict(cmd=r.cmd, raw_cmd=r.raw_cmd, left=round(r.left), center=round(r.center),
+               right=round(r.right), fps=round(fps, 1))
+    if drive:
+        out["drive"] = dict(enabled=drive.enabled, state=pilot.state,
+                            duty=[round(d, 2) for d in drive.duty],
+                            heading=round(drive.heading, 2),
+                            watchdog=drive.enabled and drive.watchdog_tripped())
+    return jsonify(out)
+
+
+@app.route("/drive", methods=["POST"])
+def drive_ctl():
+    if not drive:
+        return jsonify(error="start the server with --drive gpio or --drive dry"), 400
+    on = request.args.get("on") == "1"
+    drive.enable(on)
+    print(f"{time.strftime('%H:%M:%S')}  DRIVE {'START' if on else 'STOP'}", flush=True)
+    return jsonify(enabled=drive.enabled)
+
+
+def param_groups():
+    return [nav.p] + ([pilot.p, drive.p] if drive else [])
 
 
 @app.route("/params", methods=["GET", "POST"])
 def params():
-    p = nav.p
     for k, v in request.args.items():
-        if hasattr(p, k):
-            setattr(p, k, type(getattr(p, k))(float(v)))
-    return jsonify(vars(p))
+        for p in param_groups():
+            if hasattr(p, k):
+                setattr(p, k, type(getattr(p, k))(float(v)))
+    out = {}
+    for p in param_groups():
+        out.update(vars(p))
+    return jsonify(out)
 
 
 if __name__ == "__main__":

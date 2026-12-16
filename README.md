@@ -49,3 +49,31 @@ down) before tuning.
 ## How the navigation works
 
 ![Floor-scan navigation explained](docs/nav_explained.png)
+
+## Driving the motors (Pi GPIO -> L298N)
+
+Wiring (BCM numbers): left wheels on OUT1/OUT2 with `ENA=12 IN1=5 IN2=6`, right
+wheels on OUT3/OUT4 with `ENB=13 IN3=20 IN4=26`. **Remove the ENA/ENB jumpers** and
+connect Pi GND to L298N GND.
+
+```bash
+sudo apt install -y python3-lgpio                 # if not already installed
+python3 vision/server.py --drive gpio             # real motors (Pi)
+python vision\server.py --src 1 --drive dry       # simulate on a laptop
+```
+
+The motors stay stopped until you press **START** on the web page. **STOP** or the
+space bar stops them immediately. They also stop if vision stalls for 0.5 s
+(watchdog) and when the program exits.
+
+- Speed: `max_speed` caps forward speed. Auto speed slows down as the free floor
+  ahead shrinks. Speeds map to PWM `min_duty`..`max_duty` (0.30..0.60 for a 12 V
+  supply). The motors speed up gently (`accel`) and slow down quickly (`decel`).
+- Detour: pivot away from the obstacle, drive forward `pass_time`, then pivot back
+  to the original heading. If the obstacle shows up again while turning back, the
+  robot turns away and drives further. It keeps the original heading afterwards.
+- If the robot drifts while driving straight, adjust `trim`. If one side spins the
+  wrong way, set `invert_left` or `invert_right`.
+
+**First run:** lift the robot so the wheels are off the ground, and keep a hand on
+the power switch.
