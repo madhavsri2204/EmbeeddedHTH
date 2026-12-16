@@ -104,3 +104,36 @@ python3 vision/sen63c.py           # print readings once per second
 The server reads it automatically (`--air auto`) and shows PM2.5, PM10, CO2, humidity and
 temperature at the top of the web page, and logs them every 30 s. CO2 needs about a
 minute to settle after power-up.
+
+## BeeBreezy backend (Firestore, photos, AI)
+
+The phone-app backend ([ecobee/hth-bee-breezy](https://github.com/ecobee/hth-bee-breezy))
+runs next to the nav server on the Pi. `vision/beebreezy_bridge.py` is its "embedded module":
+it turns nav-server status into readings (state, PM, CO2, RH, T, bump) and app commands into
+nav-server actions, and makes the backend take PURIFY photos from the nav server's
+`/photo.jpg` (the nav server owns the camera).
+
+Setup on the Pi (once): clone the backend to `~/hth-bee-breezy`, `python3 -m venv .venv`,
+`.venv/bin/pip install -r requirements.txt -r vision/requirements.txt`, copy the service-account
+key to `service-account.json`, and create `.env` from `.env.example` with:
+
+```
+SERIAL_MODE=real
+REAL_SERIAL_MODULE=beebreezy_bridge
+SENSOR_PROFILE=pm
+BEE_SENSOR=pm
+FIRESTORE_DATABASE=hth-bee-breezy
+BRIDGE_PURIFY_PM25=25      # auto-PURIFY threshold (ug/m3); BRIDGE_PURIFY_CO2=0 keeps CO2 off
+```
+
+Start it (with the nav server already running):
+
+```bash
+cd ~/hth-bee-breezy && set -a && . ./.env && set +a
+PYTHONPATH=~/EmbeeddedHTH/vision nohup .venv/bin/python -m backend.main > ~/beebreezy.log 2>&1 &
+.venv/bin/python scripts/acceptance.py      # PASS = readings are reaching Firestore
+```
+
+While patrolling, the robot enters PURIFY on its own when PM2.5 reaches the threshold: it
+stops, the backend uploads a photo and writes the AI explanation, and patrol resumes after
+the air has been clear for a while.
