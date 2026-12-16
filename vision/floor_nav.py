@@ -23,7 +23,9 @@ class NavParams:
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
     forward_frac: float = 0.5   # corridor free height above this -> go forward (camera tilted down:
                                 #   pixel heights near the bottom are only a few cm)
-    corridor_frac: float = 0.6  # width of the robot's path (fraction of image, centered)
+    corridor_frac: float = 0.5  # width of the robot's path at the bottom of the image (centered)
+    corridor_top: float = 0.2   # path width at the top of the image: the path narrows with
+                                #   distance (perspective), so far-away side objects don't block
     corridor_min_cols: int = 2  # obstacles at least this many sampled columns wide block the path
     blocked_frac: float = 0.20  # all sides below this -> back up
     # Smoothing (see FloorNav.process)
@@ -155,8 +157,14 @@ class FloorNav:
         n = len(free) // 3
         # Center = how far the robot's whole path is clear, not the average of the middle third,
         # so an obstacle covering part of the path still counts.
-        c = len(free) * (1 - p.corridor_frac) / 2
-        corridor = free[int(c):max(int(c) + 1, int(round(len(free) - c)))]
+        # Trapezoid path: an obstacle only counts if it lies inside the path at its height.
+        W = edges.shape[1]
+        dx = np.abs(np.arange(len(free)) * max(1, p.step) - W / 2)
+        half = W / 2 * (p.corridor_frac + (p.corridor_top - p.corridor_frac) * free / max(1, h))
+        in_path = dx <= W * p.corridor_frac / 2
+        corridor = np.where(dx <= half, free, float(h))[in_path]
+        if len(corridor) == 0:
+            corridor = free[len(free) // 2:len(free) // 2 + 1]
         # Nearest obstacle that is at least corridor_min_cols wide (narrower dips are noise).
         k = max(1, min(p.corridor_min_cols, len(corridor)))
         widths = np.lib.stride_tricks.sliding_window_view(corridor, k).max(axis=1)
@@ -205,9 +213,10 @@ class FloorNav:
         third = w // 3
         cv2.line(out, (third, 0), (third, h), (255, 255, 0), 1)
         cv2.line(out, (2 * third, 0), (2 * third, h), (255, 255, 0), 1)
-        c = int(w * (1 - self.p.corridor_frac) / 2)
-        for x in (c, w - c):
-            cv2.line(out, (x, h - 1), (x, h - 25), (255, 0, 255), 2)
+        b, t = w * self.p.corridor_frac / 2, w * self.p.corridor_top / 2
+        for sgn in (-1, 1):
+            cv2.line(out, (int(w / 2 + sgn * b), base), (int(w / 2 + sgn * t), base - (h - self.p.ignore_bottom)),
+                     (255, 0, 255), 1)
         if self.p.ignore_bottom:
             cv2.line(out, (0, base), (w, base), (0, 0, 255), 1)
         raw = "" if r.raw_cmd in ("", r.cmd) else f" (raw {r.raw_cmd})"
