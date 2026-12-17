@@ -21,6 +21,8 @@ class NavParams:
     blur: int = 11              # odd kernel size
     step: int = 3               # column sampling step (px)
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
+    ignore_top: int = 60        # px at the top to ignore: obstacles that far away don't matter yet
+                                #   (a column clear up to this line counts as fully clear)
     forward_frac: float = 0.5   # corridor free height above this -> go forward (camera tilted down:
                                 #   pixel heights near the bottom are only a few cm)
     corridor_frac: float = 0.5  # width of the robot's path at the bottom of the image (centered)
@@ -153,7 +155,8 @@ class FloorNav:
         small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 120), interpolation=cv2.INTER_AREA)
         sharp = float(cv2.Laplacian(small, cv2.CV_32F).var())
         obstacle = edges if nonfloor is None else cv2.bitwise_or(edges, nonfloor)
-        cols = obstacle[:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
+        top = max(0, min(h - 1, p.ignore_top))
+        cols = obstacle[top:h, ::max(1, p.step)][::-1] > 0  # flipped: row 0 = bottom
         has_edge = cols.any(axis=0)
         free = np.where(has_edge, cols.argmax(axis=0), h).astype(np.float32)
         if blank:
@@ -225,6 +228,8 @@ class FloorNav:
                      (255, 0, 255), 1)
         if self.p.ignore_bottom:
             cv2.line(out, (0, base), (w, base), (0, 0, 255), 1)
+        if self.p.ignore_top:
+            cv2.line(out, (0, self.p.ignore_top), (w, self.p.ignore_top), (0, 165, 255), 1)
         raw = "" if r.raw_cmd in ("", r.cmd) else f" (raw {r.raw_cmd})"
         cv2.putText(out, f"{r.cmd}{raw}  L{r.left:.0f} C{r.center:.0f} R{r.right:.0f}  {fps:.0f}fps",
                     (5, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)

@@ -117,7 +117,7 @@ def power_monitor():
 
 
 def update_drive(r, h, now):
-    # Scan-and-go: the floor model only learns while the robot stands still.
+    # Peek-and-go: the floor model only learns while the robot stands still.
     nav.adapt_enabled = not drive.enabled or not pilot.p.step_mode or pilot.phase != "MOVE"
     if not drive.enabled:
         pilot.reset()
@@ -130,7 +130,7 @@ def update_drive(r, h, now):
         return
     bump = drive.bump
     if vbump:
-        # Continuous "image frozen while driving forward" check; in scan-and-go only during a forward drive.
+        # Continuous "image frozen while driving forward" check; in peek-and-go only during a forward drive.
         driving_fwd = drive.duty[0] > 0 and drive.duty[1] > 0 and (
             not pilot.p.step_mode or (pilot.phase == "MOVE" and pilot.state == "FWD"))
         vbump.update(r, driving_fwd, now)
@@ -140,16 +140,17 @@ def update_drive(r, h, now):
     drive.command(left, right, now)
     if pilot.just_settled:
         nav.reset()     # decide from settled (sharp) frames only
-    if pilot.state != before:
+    if pilot.state != before or (pilot.state == "PEEK" and pilot.scan_note != update_drive.note):
         why = ""
         if pilot.state in ("BACK", "BACKUP"):
             why = pilot.stuck_reason or (vbump.reason if vbump and vbump.hit() else f"bumper {bump}")
-            if before == "SCAN" and not pilot.stuck_reason:
+            if before == "PEEK" and not pilot.stuck_reason:
                 why = pilot.scan_note
-        elif before == "SCAN":
+        elif before == "PEEK":
             why = pilot.scan_note
         print(f"{time.strftime('%H:%M:%S')}  PILOT {before} -> {pilot.state}   side {pilot.side}"
               f"  C={r.center:.0f}  {why}", flush=True)
+    update_drive.note = pilot.scan_note
     if power["undervolt_now"] and pilot.state != "HALT":
         pilot._halt("Pi under-voltage (power supply sagging)")
     if pilot.state == "HALT":
@@ -158,6 +159,9 @@ def update_drive(r, h, now):
         drive.enable(False)
         print(f"{time.strftime('%H:%M:%S')}  HALT: {pilot.halt_reason}. Reposition the robot and press START.",
               flush=True)
+
+
+update_drive.note = ""
 
 
 def worker():
@@ -241,15 +245,15 @@ const KEYS={ArrowUp:'F',KeyW:'F',ArrowDown:'B',KeyS:'B',ArrowLeft:'L',KeyA:'L',A
 document.addEventListener('keydown',e=>{const d=KEYS[e.code];if(d&&manualOn){e.preventDefault();hold(d)}});
 document.addEventListener('keyup',e=>{if(KEYS[e.code]===held)release()});
 window.addEventListener('blur',release);
-const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],
+const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],ignore_top:[0,160],
 forward_frac:[0,1],corridor_frac:[0.2,1],corridor_top:[0,1],corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
 hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1],blank_std:[0,40]},
 Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Bumpers:{near_frac:[0.1,1],still_motion:[0,10,0.1],still_time:[0.2,3],arm_time:[0,2]},
-Step:{step_mode:[0,1,1],forward_max:[0.5,15],stop_frac:[0.5,1.2],scan_time:[1,12],scan_window:[1,8,1],scan_accept:[0.3,1.5],scan_good:[0.8,2],scan_blur:[0,1],fwd_aborts:[1,8,1],
-candidates:[1,6,1],back_step:[0.1,1.5],settle_time:[0.1,2],settle_discard:[0,1],step_still:[0,15],stuck_steps:[1,6,1],
-max_scans:[1,8,1],max_recoveries:[1,10,1]},
+Step:{step_mode:[0,1,1],forward_max:[0.5,15],stop_frac:[0.5,1.2],peek_time:[0.1,2],peek_wide:[1,4],peek_far:[1,6],peek_good:[1,1.6],peek_blur:[0,1],fwd_aborts:[1,8,1],
+back_step:[0.1,1.5],settle_time:[0.1,2],settle_discard:[0,1],step_still:[0,15],stuck_steps:[1,6,1],
+max_peeks:[1,8,1],max_recoveries:[1,10,1]},
 Safety:{watchdog_s:[0.1,2],reverse_dwell:[0,1],max_turn:[0.3,5],back_time:[0,2],extra_turn:[0,1],
 invert_left:[0,1,1],invert_right:[0,1,1]}};
 fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){

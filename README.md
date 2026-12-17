@@ -69,13 +69,16 @@ space bar stops them immediately. They also stop if vision stalls for 0.5 s
 - Speed: `max_speed` caps forward speed. Auto speed slows down as the free floor
   ahead shrinks. Speeds map to PWM `min_duty`..`max_duty` (0.30..0.60 for a 12 V
   supply). The motors speed up gently (`accel`) and slow down quickly (`decel`).
-- Scan-and-go (default): when the path is clear the robot drives forward continuously and stops
-  the moment it isn't. When blocked it pivots once around (`scan_time`, tune it so one scan is
-  about a full turn), scores every direction, turns to the clearest opening, checks it on sharp
-  still frames, and drives on. After contact, being stuck, or a scan with no opening it backs up
-  a little along the way it came and scans again. It **halts** (press START again) after
-  `max_scans` scans without a good forward drive, `max_recoveries` failed recoveries, or Pi
+- Peek-and-go (default): when the path is clear the robot drives forward continuously and stops
+  the moment it isn't. When blocked it peeks left and right instead of spinning around: it turns
+  a little to the more open side (`peek_time` s of pivot, tune to about 40-50 degrees), checks on
+  sharp still frames, then the same angle on the other side, then both sides again `peek_wide`
+  times further, and drives off in the first direction that is clear. If none is, it backs up a
+  little along the way it came and peeks again. It **halts** (press START again) after
+  `max_peeks` peek rounds without a good forward drive, `max_recoveries` failed recoveries, or Pi
   under-voltage. **Don't run it on a table or near stairs**: the camera can't see drops.
+- `ignore_top` (px) masks the top of the image: obstacles far away are ignored until they get
+  closer (orange line in the view).
 - Bumpers: without limit switches, `--bumpers virtual` (default) infers contact from the
   camera (the strip right in front stops looking like floor) and "stuck" (the image
   doesn't change over forward steps). Real switches: `--bumpers 17,27,22`.
