@@ -81,7 +81,10 @@ class FloorNav:
         """Forget the floor model; the next frame's reference strip becomes the floor."""
         self._floor = None
 
-    _MIN_VAR = np.array([225.0, 9.0, 9.0], np.float32)  # Lab variance floor: tolerate reflections/shading
+    # Lab variance floor. Carpet gets much brighter (and shifts hue a little) with distance because
+    # of sheen at low viewing angles: real turf went L 82 -> 136, a/b +-8 from the near strip to
+    # 1.5 m away. Edges still catch obstacles that happen to have floor-like colors.
+    _MIN_VAR = np.array([1600.0, 16.0, 16.0], np.float32)
 
     def _fit(self, px):
         mean = px.mean(axis=0)
