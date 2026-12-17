@@ -183,10 +183,12 @@ def draw_thresholds(img, r):
         x0, x1 = int(w / 2 - half), int(w / 2 + half)
         for x in range(x0, x1, 8):                       # dashed
             cv2.line(img, (x, y), (min(x + 4, x1), y), color, 2)
-        cv2.putText(img, f"{name} {val:.0f}", (x1 + 3, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+        for c, t in (((0, 0, 0), 3), (color, 1)):          # outlined so it reads on any background
+            cv2.putText(img, f"{name} {val:.0f}", (x1 + 3, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, c, t)
     yc = int(base - r.center)                            # where the free floor in the corridor ends
     cv2.line(img, (w // 2 - 12, yc), (w // 2 + 12, yc), (255, 255, 255), 3)
-    cv2.putText(img, f"C {r.center:.0f}", (w // 2 + 15, yc + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+    for c, t in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+        cv2.putText(img, f"C {r.center:.0f}", (w // 2 - 62, yc + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, c, t)
     return img
 
 
