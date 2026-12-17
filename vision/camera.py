@@ -15,20 +15,14 @@ class Camera:
         not a scaled view, so capture at 1024x768 (near full field of view) and downscale.
         """
         self.is_file = not isinstance(src, int)
-        if self.is_file:
-            self.cap = cv2.VideoCapture(src)
-        else:
-            # DSHOW ignores the MJPG request on Windows and falls back to slow YUY2 (~4 fps).
-            backend = {"linux": cv2.CAP_V4L2, "win32": cv2.CAP_MSMF}.get(sys.platform, cv2.CAP_ANY)
-            self.cap = cv2.VideoCapture(src, backend)
-            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, capture_size[0])
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_size[1])
-            self.cap.set(cv2.CAP_PROP_FPS, fps)
-            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self.src, self.fps, self.capture_size = src, fps, capture_size
+        # DSHOW ignores the MJPG request on Windows and falls back to slow YUY2 (~4 fps).
+        self.backend = {"linux": cv2.CAP_V4L2, "win32": cv2.CAP_MSMF}.get(sys.platform, cv2.CAP_ANY)
+        self.cap = self._open()
         if not self.cap.isOpened():
             if self.is_file:
                 raise RuntimeError(f"Cannot open video file: {src}")
+            backend = self.backend
             found = [i for i in range(5) if i != src and cv2.VideoCapture(i, backend).isOpened()]
             raise RuntimeError(f"Cannot open camera {src}. Working camera indices: {found or 'none'}. "
                                "Is the USB camera plugged into this machine?")
@@ -40,15 +34,40 @@ class Camera:
         self.running = True
         threading.Thread(target=self._loop, daemon=True).start()
 
+    def _open(self):
+        if self.is_file:
+            return cv2.VideoCapture(self.src)
+        cap = cv2.VideoCapture(self.src, self.backend)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.capture_size[0])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.capture_size[1])
+        cap.set(cv2.CAP_PROP_FPS, self.fps)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        return cap
+
     def _loop(self):
+        last_ok, lost = time.monotonic(), False
         while self.running:
             ok, f = self.cap.read()
             if not ok:
                 if self.is_file:
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)  # loop recorded clips
-                else:
-                    time.sleep(0.05)
+                    continue
+                time.sleep(0.05)
+                # USB cameras can drop off the bus (loose cable, power dip) and come back as a
+                # new device: the old handle never recovers, so reopen it.
+                if time.monotonic() - last_ok > 1.0:
+                    print(f"{time.strftime('%H:%M:%S')}  CAMERA lost, reopening...", flush=True)
+                    lost = True
+                    self.cap.release()
+                    time.sleep(0.5)
+                    self.cap = self._open()
+                    last_ok = time.monotonic()
                 continue
+            if lost:
+                print(f"{time.strftime('%H:%M:%S')}  CAMERA back", flush=True)
+                lost = False
+            last_ok = time.monotonic()
             full = f
             if (f.shape[1], f.shape[0]) != self.size:
                 f = cv2.resize(f, self.size, interpolation=cv2.INTER_AREA)
