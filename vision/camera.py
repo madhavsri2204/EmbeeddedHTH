@@ -1,3 +1,4 @@
+import glob
 import sys
 import threading
 import time
@@ -37,7 +38,16 @@ class Camera:
     def _open(self):
         if self.is_file:
             return cv2.VideoCapture(self.src)
-        cap = cv2.VideoCapture(self.src, self.backend)
+        cap = None
+        # After a USB drop the camera can come back under another index (/dev/video1...), so try
+        # the requested index, then the stable /dev/v4l/by-id name, then any other index.
+        for dev in [self.src] + sorted(glob.glob("/dev/v4l/by-id/*-video-index0")) + list(range(5)):
+            cap = cv2.VideoCapture(dev, self.backend)
+            if cap.isOpened():
+                if dev != self.src:
+                    print(f"Camera opened as {dev}", flush=True)
+                break
+            cap.release()
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.capture_size[0])
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.capture_size[1])
