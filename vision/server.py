@@ -164,6 +164,32 @@ def update_drive(r, h, now):
 update_drive.note = ""
 
 
+def draw_thresholds(img, r):
+    """Show the decision lines at their real height in the image, across the corridor."""
+    h, w = img.shape[:2]
+    p = nav.p
+    uh = h - p.ignore_bottom
+    base = h - 1 - p.ignore_bottom
+    go = p.forward_frac * uh
+    lines = [("GO", go, (0, 255, 0))]
+    if pilot:
+        lines.append(("STOP", go * pilot.p.stop_frac, (0, 0, 255)))
+        if pilot.p.step_mode:
+            lines.append(("PEEK GO", (p.forward_frac + p.hysteresis) * uh * pilot.p.peek_good, (0, 255, 255)))
+    for name, val, color in lines:
+        y = int(base - val)
+        k = min(1.0, max(0.0, val / max(1, uh)))       # corridor narrows toward the top
+        half = w / 2 * (p.corridor_frac + (p.corridor_top * p.corridor_frac - p.corridor_frac) * k)
+        x0, x1 = int(w / 2 - half), int(w / 2 + half)
+        for x in range(x0, x1, 8):                       # dashed
+            cv2.line(img, (x, y), (min(x + 4, x1), y), color, 2)
+        cv2.putText(img, f"{name} {val:.0f}", (x1 + 3, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+    yc = int(base - r.center)                            # where the free floor in the corridor ends
+    cv2.line(img, (w // 2 - 12, yc), (w // 2 + 12, yc), (255, 255, 255), 3)
+    cv2.putText(img, f"C {r.center:.0f}", (w // 2 + 15, yc + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+    return img
+
+
 def worker():
     writer = None
     last = None
@@ -186,7 +212,7 @@ def worker():
         if (args.log == "change" and r.cmd != last_cmd) or (args.log == "all" and now - last_log >= 0.5):
             log_decision(r, fps)
             last_cmd, last_log = r.cmd, now
-        view = nav.draw(frame, r, fps)
+        view = draw_thresholds(nav.draw(frame, r, fps), r)
         both = np.hstack([view, nav.debug_view(r)])
         if args.record:
             if writer is None:
@@ -210,12 +236,13 @@ button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-ra
 #go{background:#16a34a}#stop{background:#dc2626;font-weight:bold}#drv{font-family:monospace}
 #wrap{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}#left{flex:1 1 560px;max-width:960px}
 #right{flex:1 1 440px;min-width:340px}
+@media(max-width:700px){.row{grid-template-columns:110px 28px 1fr 28px 60px 28px}.live{grid-column:1/-1}}
 @media(min-width:1100px){#left{position:sticky;top:0}#right{max-height:100vh;overflow-y:auto;padding-right:6px}}
-.row{display:grid;grid-template-columns:150px 30px 1fr 30px 74px 30px;gap:4px;align-items:center;margin:3px 0}
+.row{display:grid;grid-template-columns:140px 30px 1fr 30px 70px 30px 190px;gap:4px;align-items:center;margin:3px 0}
 .row label{font-family:monospace;font-size:14px;overflow:hidden;text-overflow:ellipsis}.row label.chg{color:#facc15}
 .row button{font-size:16px;padding:2px 0;margin:0;width:30px;background:#374151}
 .row input[type=range]{width:100%}.row input[type=number]{width:70px;background:#1f2937;color:#eee;border:1px solid #444;border-radius:4px;padding:2px}
-.desc{grid-column:1/-1;color:#9ca3af;font-size:12px;margin:-2px 0 6px 4px}
+.live{font-family:monospace;font-size:13px;color:#e5e7eb;white-space:nowrap}.desc{grid-column:1/-1;color:#9ca3af;font-size:12px;margin:-2px 0 6px 4px}
 details{border:1px solid #333;border-radius:6px;margin:8px 0;padding:4px 8px}summary{font-size:17px;font-weight:bold;cursor:pointer;padding:4px 0}
 #lines{font-family:monospace;font-size:15px;background:#1f2937;border-radius:6px;padding:6px 8px;margin:6px 0;line-height:1.5}
 .ok{color:#4ade80}.bad{color:#f87171}#tools button{font-size:15px;padding:6px 12px}</style>
@@ -298,22 +325,40 @@ function row(k,a,b,st,desc){const s=stepOf(a,b,st),v=num(P[k]);
 return `<div class=row><label id=l_${k} title="${desc||k}">${k}</label><button onclick="nudge('${k}',-1)">−</button>
 <input type=range data-k=${k} min=${a} max=${b} step=${s} value=${v} oninput="setP('${k}',this.value,this)">
 <button onclick="nudge('${k}',1)">+</button><input type=number data-k=${k} min=${a} max=${b} step=${s} value=${v} onchange="setP('${k}',this.value,this)">
-<button title="恢复默认" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">↺</button>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
+<button title="恢复默认" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">↺</button><span class=live id=v_${k}></span>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
 function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' 已保存 '+j.saved+' 项';setTimeout(()=>saved.textContent='',3000)})}
 function resetAll(){if(!confirm('所有滑条恢复默认？'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
-let lastC=null;
-function lines(){if(!('forward_frac' in P))return;const h=240-(P.ignore_bottom||0),go=P.forward_frac*h,brk=go*P.stop_frac,
-pk=(P.forward_frac+P.hysteresis)*h*(P.peek_good||1),c=lastC;const t=(x,ok)=>`<span class=${ok?'ok':'bad'}>${x}</span>`;
-document.getElementById('lines').innerHTML=`当前 C = <b>${c==null?'--':c}</b> (最高 ${h-(P.ignore_top||0)})<br>`+
-`出发线 ${go.toFixed(0)} ${c==null?'':t(c>=go?'✓ 能出发':'✗ 不出发',c>=go)}　`+
-`刹车线 ${brk.toFixed(0)} ${c==null?'':t(c>=brk?'✓ 继续走':'✗ 刹车',c>=brk)}<br>`+
-`探头直接走 ${pk.toFixed(0)} ${c==null?'':t(c>=pk?'✓':'✗ (先记下，看完再说)',c>=pk)}`}
+let lastS=null;
+function lines(){if(!('forward_frac' in P))return;const s=lastS||{},c=s.center,d=s.drive||{};
+const H=240,h=H-(P.ignore_bottom||0),cmax=h-(P.ignore_top||0),go=P.forward_frac*h,keep=go-P.hysteresis*h,
+brk=go*(P.stop_frac||1),pk=(P.forward_frac+P.hysteresis)*h*(P.peek_good||1);
+const ok=(x,good,txt)=>`<span class=${good?'ok':'bad'}>${x}${txt?' '+txt:''}</span>`;
+const vs=(line,yes,no)=>c==null?'':(c>=line?ok('✓',1,yes):ok('✗',0,no));
+const duty=v=>P.min_duty==null?'':` → PWM ${Math.round(100*(P.min_duty+(P.max_duty-P.min_duty)*v))}%`;
+const L={
+forward_frac:`出发线 <b>${go.toFixed(0)}</b> ${vs(go,'能出发','不出发')}`+(go>=cmax?ok(' 超过最高C!',0):''),
+stop_frac:`刹车线 <b>${brk.toFixed(0)}</b> ${vs(brk,'继续','刹车')}`,
+hysteresis:`行驶中保持线 <b>${keep.toFixed(0)}</b>`,
+corridor_frac:`底宽 ${(320*P.corridor_frac).toFixed(0)}px / 320`,
+corridor_top:`顶宽 ${(320*P.corridor_frac*P.corridor_top).toFixed(0)}px`,
+ignore_bottom:`可用高度 ${h}px`,
+ignore_top:`C 最高 <b>${cmax}</b>`+(go>=cmax?ok(' <出发线!',0):''),
+forward_max:`直走 ${P.forward_max}s 后复查`,
+peek_good:`直接走线 <b>${pk.toFixed(0)}</b> ${vs(pk,'直接走','先记下')}`,
+peek_time:P.peek_wide?`转 ${P.peek_time}s / ${(P.peek_time*P.peek_wide).toFixed(2)}s / ${(P.peek_time*P.peek_far).toFixed(2)}s`:'',
+max_speed:`前进${duty(P.max_speed)}`+(d.duty?`　现在 ${d.duty[0]}/${d.duty[1]}`:''),
+turn_speed:`转向${duty(P.turn_speed)}`,
+color_thresh:d.near!=null?`车前非地板 ${Math.round(d.near*100)}%`:'',
+};
+for(const k in L){const e=document.getElementById('v_'+k);if(e)e.innerHTML=L[k]}
+document.getElementById('lines').innerHTML=`当前 C = <b style=font-size:20px>${c==null?'--':c}</b>　(L ${s.left??'--'} R ${s.right??'--'}, 最高 ${cmax})　`+
+`画面上: <span style=color:#4ade80>GO</span> <span style=color:#f87171>STOP</span> <span style=color:#facc15>PEEK GO</span> 虚线, 白色短线 = C`}
 Promise.all([fetch('/params').then(r=>r.json()),fetch('/params/defaults').then(r=>r.json())]).then(([p,d])=>{P=p;D=d;
 let h='';for(const k in Q){if(!(k in p))continue;const [a,b,st,desc]=Q[k];h+=row(k,a,b,st,desc)}quick.innerHTML=h;
 for(const g in G){h='';for(const k in G[g]){if(!(k in p))continue;const [a,b,st]=G[g][k];h+=row(k,a,b,st)}
 if(h)ctl.innerHTML+=`<details><summary>${g}</summary>${h}</details>`}
 for(const k in P)mark(k);lines()});
-setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{lastC=s.center;lines();cmd.textContent=
+setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{lastS=s;lines();cmd.textContent=
 `-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
 if(s.drive){dbox.style.display='';const d=s.drive;manualOn=d.manual;pad.style.display=manualOn?'':'none';
 man.textContent=manualOn?'EXIT MANUAL':'MANUAL';if(!manualOn)release();
