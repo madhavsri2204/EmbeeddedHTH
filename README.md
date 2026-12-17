@@ -127,7 +127,10 @@ REAL_SERIAL_MODULE=beebreezy_bridge
 SENSOR_PROFILE=pm
 BEE_SENSOR=pm
 FIRESTORE_DATABASE=hth-bee-breezy
-BRIDGE_PURIFY_PM25=25      # auto-PURIFY threshold (ug/m3); BRIDGE_PURIFY_CO2=0 keeps CO2 off
+# auto-PURIFY triggers (optional, these are the defaults; 0 = off for that reading)
+BRIDGE_PURIFY_PM1=25  BRIDGE_PURIFY_PM25=25  BRIDGE_PURIFY_PM4=40  BRIDGE_PURIFY_PM10=50  # ug/m3
+BRIDGE_PURIFY_CO2=2000                                                                # ppm
+BRIDGE_PURIFY_MIN_S=20  BRIDGE_PURIFY_CLEAR_S=10
 ```
 
 Start it (with the nav server already running):
@@ -138,9 +141,12 @@ PYTHONPATH=~/EmbeeddedHTH/vision nohup .venv/bin/python -m backend.main > ~/beeb
 .venv/bin/python scripts/acceptance.py      # PASS = readings are reaching Firestore
 ```
 
-While patrolling, the robot enters PURIFY on its own when PM2.5 reaches the threshold: it
-stops, the backend uploads a photo and writes the AI explanation, and patrol resumes after
-the air has been clear for a while.
+Patrol -> bad air -> purify -> patrol: while patrolling, the robot enters PURIFY as soon as
+ANY reading (PM1, PM2.5, PM4, PM10, CO2) reaches its trigger. It stops, runs the fan at 100%,
+and the backend uploads a photo and writes the AI explanation for the app. Patrol resumes
+once the readings that went bad are below 60% of their trigger for `BRIDGE_PURIFY_CLEAR_S`
+(and it purified at least `BRIDGE_PURIFY_MIN_S`). Smoke (e.g. a blown-out match) sets off the
+PM triggers within a second or two, which makes a good demo.
 
 App commands (START, STOP, MANUAL_PURIFY, MANUAL_DRIVE, FAN, SET_SPEED, AUTO_PURIFY,
 LEARN_FLOOR, DIAGNOSE) are documented for the app team in the backend repo:

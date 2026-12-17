@@ -19,9 +19,11 @@ Mapping:
     MANUAL l, r    -> nav server manual mode; the held direction is re-sent every 120 ms
     send_setting   -> fan level, speed (slow/normal/fast), auto-purify settings, learn floor
 State is reported back as PATROL / PURIFY / STOP / MANUAL, also when someone uses the
-nav server's own web page. While patrolling, the robot enters PURIFY on its own when
-PM2.5 >= BRIDGE_PURIFY_PM25 (optionally CO2 >= BRIDGE_PURIFY_CO2): it stops, the backend
-takes a photo and asks the AI, and patrol resumes once the air has been clear for a while.
+nav server's own web page. While patrolling, the robot enters PURIFY on its own as soon as
+ANY reading reaches its trigger (BRIDGE_PURIFY_PM1 / _PM25 / _PM4 / _PM10 / _CO2; 0 = off):
+it stops, runs the fan at 100%, the backend takes a photo and asks the AI. Patrol resumes
+once every reading has stayed below PURIFY_CLEAR x its trigger for BRIDGE_PURIFY_CLEAR_S
+(and the purify ran at least BRIDGE_PURIFY_MIN_S).
 
 Photos: the nav server holds the only camera handle, so on import this module makes the
 backend's Camera fetch full-resolution frames from the nav server's /photo.jpg instead.
@@ -37,10 +39,17 @@ import urllib.request
 log = logging.getLogger(__name__)
 
 NAV_URL = os.environ.get("NAV_URL", "http://127.0.0.1:8000")
-PURIFY_PM25 = float(os.environ.get("BRIDGE_PURIFY_PM25", "25"))       # ug/m3
-PURIFY_CO2 = float(os.environ.get("BRIDGE_PURIFY_CO2", "0"))          # ppm, 0 = off
-PURIFY_MIN_S = float(os.environ.get("BRIDGE_PURIFY_MIN_S", "60"))     # shortest auto-purify
-PURIFY_CLEAR = 0.6      # leave auto-purify when below this fraction of the thresholds
+# Auto-purify triggers per reading (same defaults as the backend's air alerts); 0 = off.
+PURIFY_TRIGGERS = {
+    "pm1": float(os.environ.get("BRIDGE_PURIFY_PM1", "25")),      # ug/m3
+    "pm2_5": float(os.environ.get("BRIDGE_PURIFY_PM25", "25")),
+    "pm4": float(os.environ.get("BRIDGE_PURIFY_PM4", "40")),
+    "pm10": float(os.environ.get("BRIDGE_PURIFY_PM10", "50")),
+    "co2": float(os.environ.get("BRIDGE_PURIFY_CO2", "2000")),    # ppm
+}
+PURIFY_MIN_S = float(os.environ.get("BRIDGE_PURIFY_MIN_S", "20"))     # shortest auto-purify
+PURIFY_CLEAR_S = float(os.environ.get("BRIDGE_PURIFY_CLEAR_S", "10"))  # air clear this long -> patrol
+PURIFY_CLEAR = 0.6      # "clear" = every reading below this fraction of its trigger
 SPEEDS = {"slow": 0.25, "normal": 0.3, "fast": 0.45}     # SET_SPEED -> nav server max_speed
 POLL_S = 1.0
 MANUAL_RESEND_S = 0.12
@@ -76,8 +85,9 @@ class Bridge:
         self.fan_before_purify = 0
         self.speed_level = "normal"
         self.auto_enabled = True
-        self.auto_pm25 = PURIFY_PM25
-        self.auto_co2 = PURIFY_CO2
+        self.triggers = dict(PURIFY_TRIGGERS)
+        self.purify_reason = ""
+        self.purify_keys = set()      # readings that must come back down before patrol resumes
         self._stop = threading.Event()
         self._threads = []
 
@@ -132,8 +142,9 @@ class Bridge:
                 return True
             if name == "auto_purify":
                 self.auto_enabled = value.get("enabled", self.auto_enabled)
-                self.auto_pm25 = value.get("pm25", self.auto_pm25)
-                log.info("auto-purify enabled=%s pm25>=%s", self.auto_enabled, self.auto_pm25)
+                if "pm25" in value:
+                    self.triggers["pm2_5"] = float(value["pm25"])
+                log.info("auto-purify enabled=%s triggers=%s", self.auto_enabled, self.triggers)
                 return True
             if name == "learn_floor":
                 return _post("/learn_floor")
@@ -169,13 +180,12 @@ class Bridge:
                 _post(f"/manual?dir={d}")
             self._stop.wait(MANUAL_RESEND_S)
 
-    def _air_bad(self, v, factor=1.0):
+    def _over(self, v, factor=1.0, keys=None):
+        """Readings at or above factor x their trigger: {key: 'pm2_5 180>=25'}; {} = air OK."""
         if not v:
-            return False
-        pm = v.get("pm2_5")
-        co2 = v.get("co2")
-        return ((pm is not None and pm >= self.auto_pm25 * factor) or
-                (self.auto_co2 > 0 and co2 is not None and co2 >= self.auto_co2 * factor))
+            return {}
+        return {k: f"{k} {v[k]:g}>={t * factor:g}" for k, t in self.triggers.items()
+                if t > 0 and (keys is None or k in keys) and v.get(k) is not None and v[k] >= t * factor}
 
     def _reconcile(self, st):
         """Follow changes made outside the backend (web page buttons, HALT) and auto-purify."""
@@ -195,22 +205,28 @@ class Bridge:
             elif self.mode == "PURIFY" and d.get("enabled"):
                 self.mode, self.auto_purify = "PATROL", False        # someone restarted driving
 
-            if self.mode == "PATROL" and self.auto_enabled and self._air_bad(air):
+            bad = self._over(air)
+            if self.mode == "PATROL" and self.auto_enabled and bad:
                 _post("/drive?on=0")
                 self.fan_before_purify = self.fan
                 self._set_fan(100)
                 self.mode, self.auto_purify, self.purify_since, self.clear_since = "PURIFY", True, now, None
-                log.info("Air is bad (%s): entering PURIFY", air)
+                self.purify_reason = ", ".join(bad.values())
+                self.purify_keys = set(bad)
+                log.info("Air is bad (%s): stopping to PURIFY", self.purify_reason)
             elif self.mode == "PURIFY" and self.auto_purify:
-                if self._air_bad(air, PURIFY_CLEAR):
+                # Clear = the readings that went bad are back below PURIFY_CLEAR x trigger (the others
+                # may sit anywhere under their trigger, e.g. office CO2 at 1250 with a 2000 trigger).
+                self.purify_keys |= set(bad)
+                if self._over(air, PURIFY_CLEAR, self.purify_keys):
                     self.clear_since = None
                 elif self.clear_since is None:
                     self.clear_since = now
-                elif now - self.purify_since >= PURIFY_MIN_S and now - self.clear_since >= 10:
+                elif now - self.purify_since >= PURIFY_MIN_S and now - self.clear_since >= PURIFY_CLEAR_S:
                     _post("/drive?on=1")
                     self._set_fan(self.fan_before_purify)
-                    self.mode, self.auto_purify = "PATROL", False
-                    log.info("Air is clear again: back to PATROL")
+                    self.mode, self.auto_purify, self.purify_reason = "PATROL", False, ""
+                    log.info("Air is clear again (%.0f s of purifying): back to PATROL", now - self.purify_since)
 
     def _reading(self, st):
         d = st.get("drive") or {}
@@ -225,7 +241,8 @@ class Bridge:
                    "pm10": v.get("pm10"), "co2_ppm": v.get("co2"),
                    "nav_state": d.get("state"), "nav_halt": d.get("halt") or None,
                    "fan": st.get("fan", self.fan), "speed_level": self.speed_level,
-                   "auto_purify_enabled": self.auto_enabled, "auto_purify_pm25": self.auto_pm25,
+                   "auto_purify_enabled": self.auto_enabled, "auto_purify_pm25": self.triggers["pm2_5"],
+                   "purify_reason": self.purify_reason or None,
                    "fw": "nav-bridge-1"}
         return {k: val for k, val in reading.items() if val is not None or k in ("nav_halt",)}
 
