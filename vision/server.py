@@ -270,9 +270,9 @@ oninput="this.nextElementSibling.textContent=this.value;fetch('/manual?speed='+t
 <button style=background:#0891b2 onclick="fetch('/fan?level=50',{method:'POST'})">50%</button>
 <button style=background:#0891b2 onclick="fetch('/fan?level=100',{method:'POST'})">100%</button></span>
 <img id=view></div>
-<div id=right><div id=tools><button style=background:#16a34a onclick=saveP()>保存 (重启后保留)</button>
-<button style=background:#6b7280 onclick=resetAll()>全部恢复默认</button><span id=saved style=color:#4ade80></span></div>
-<details open><summary>常用微调</summary><div id=lines></div><div id=quick></div></details><div id=ctl></div></div></div>
+<div id=right><div id=tools><button style=background:#16a34a onclick=saveP()>SAVE (keep after restart)</button>
+<button style=background:#6b7280 onclick=resetAll()>RESET ALL</button><span id=saved style=color:#4ade80></span></div>
+<details open><summary>Quick tuning</summary><div id=lines></div><div id=quick></div></details><div id=ctl></div></div></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
 i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
@@ -289,19 +289,19 @@ document.addEventListener('keydown',e=>{const d=KEYS[e.code];if(d&&manualOn){e.p
 document.addEventListener('keyup',e=>{if(KEYS[e.code]===held)release()});
 window.addEventListener('blur',release);
 const Q={
-forward_frac:[0.1,0.7,0.01,'出发线：车前空地高度 ≥ 这个比例才往前走。调低 = 更敢走，离障碍更近才停'],
-stop_frac:[0.5,1.2,0.01,'刹车线 = 出发线 × 这个值。行驶中空地低于它就刹车。调低 = 刹得更晚'],
-hysteresis:[0,0.2,0.01,'防抖：已经在走时出发线放宽这么多，避免来回切换'],
-corridor_frac:[0.2,1,0.01,'紫色通道底部宽度（车身宽度）。调窄 = 两边的东西不再挡路'],
-corridor_top:[0,1,0.01,'紫色通道顶部宽度（相对底部）'],
-ignore_bottom:[0,120,1,'忽略画面最下面多少像素（车身/保险杠，红线）'],
-ignore_top:[0,160,1,'忽略画面最上面多少像素（太远的东西先不管，橙线）'],
-forward_max:[0.5,15,0.5,'一次最多连续直走几秒，然后停下复查'],
-peek_good:[1,1.6,0.01,'探头时空地 ≥ 出发线(含防抖) × 这个值就立刻走；1.0 = 看到能过就走'],
-peek_time:[0.1,2,0.05,'每次探头转多少秒（目标约 45°）'],
-max_speed:[0,1,0.01,'最高前进速度'],
-turn_speed:[0,1,0.01,'原地转向速度'],
-color_thresh:[1,10,0.1,'颜色容差：调高 = 更多颜色算地板'],
+forward_frac:[0.1,0.7,0.01,'GO line: drive forward only if free floor ahead >= this fraction. Lower = bolder, stops closer to obstacles'],
+stop_frac:[0.5,1.2,0.01,'STOP line = GO line x this. While driving, brake when free floor drops below it. Lower = brakes later'],
+hysteresis:[0,0.2,0.01,'Anti-flicker: once moving, the GO line is relaxed by this much'],
+corridor_frac:[0.2,1,0.01,'Purple corridor width at the bottom (robot width). Narrower = things at the sides stop blocking'],
+corridor_top:[0,1,0.01,'Purple corridor width at the top (relative to bottom)'],
+ignore_bottom:[0,120,1,'Ignore this many px at the bottom (robot body / bumper, red line)'],
+ignore_top:[0,160,1,'Ignore this many px at the top (too far away to matter, orange line)'],
+forward_max:[0.5,15,0.5,'Max seconds of continuous forward before stopping to re-check'],
+peek_good:[1,1.6,0.01,'While peeking, go at once if free floor >= (GO line + anti-flicker) x this. 1.0 = go as soon as passable'],
+peek_time:[0.1,2,0.05,'Seconds of pivot per peek (aim for about 45 deg)'],
+max_speed:[0,1,0.01,'Max forward speed'],
+turn_speed:[0,1,0.01,'Pivot speed'],
+color_thresh:[1,10,0.1,'Color tolerance: higher = more colors count as floor'],
 };
 const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],
 corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],turn_margin:[0,60],
@@ -327,9 +327,9 @@ function row(k,a,b,st,desc){const s=stepOf(a,b,st),v=num(P[k]);
 return `<div class=row><label id=l_${k} title="${desc||k}">${k}</label><button onclick="nudge('${k}',-1)">−</button>
 <input type=range data-k=${k} min=${a} max=${b} step=${s} value=${v} oninput="setP('${k}',this.value,this)">
 <button onclick="nudge('${k}',1)">+</button><input type=number data-k=${k} min=${a} max=${b} step=${s} value=${v} onchange="setP('${k}',this.value,this)">
-<button title="恢复默认" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">↺</button><span class=live id=v_${k}></span>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
-function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' 已保存 '+j.saved+' 项';setTimeout(()=>saved.textContent='',3000)})}
-function resetAll(){if(!confirm('所有滑条恢复默认？'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
+<button title="Reset to default" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">↺</button><span class=live id=v_${k}></span>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
+function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' Saved '+j.saved+' values';setTimeout(()=>saved.textContent='',3000)})}
+function resetAll(){if(!confirm('Reset all sliders to defaults?'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
 let lastS=null;
 function lines(){if(!('forward_frac' in P))return;const s=lastS||{},c=s.center,d=s.drive||{};
 const H=240,h=H-(P.ignore_bottom||0),cmax=h-(P.ignore_top||0),go=P.forward_frac*h,keep=go-P.hysteresis*h,
@@ -338,23 +338,23 @@ const ok=(x,good,txt)=>`<span class=${good?'ok':'bad'}>${x}${txt?' '+txt:''}</sp
 const vs=(line,yes,no)=>c==null?'':(c>=line?ok('✓',1,yes):ok('✗',0,no));
 const duty=v=>P.min_duty==null?'':` → PWM ${Math.round(100*(P.min_duty+(P.max_duty-P.min_duty)*v))}%`;
 const L={
-forward_frac:`出发线 <b>${go.toFixed(0)}</b> ${vs(go,'能出发','不出发')}`+(go>=cmax?ok(' 超过最高C!',0):''),
-stop_frac:`刹车线 <b>${brk.toFixed(0)}</b> ${vs(brk,'继续','刹车')}`,
-hysteresis:`行驶中保持线 <b>${keep.toFixed(0)}</b>`,
-corridor_frac:`底宽 ${(320*P.corridor_frac).toFixed(0)}px / 320`,
-corridor_top:`顶宽 ${(320*P.corridor_frac*P.corridor_top).toFixed(0)}px`,
-ignore_bottom:`可用高度 ${h}px`,
-ignore_top:`C 最高 <b>${cmax}</b>`+(go>=cmax?ok(' <出发线!',0):''),
-forward_max:`直走 ${P.forward_max}s 后复查`,
-peek_good:`直接走线 <b>${pk.toFixed(0)}</b> ${vs(pk,'直接走','先记下')}`,
-peek_time:P.peek_wide?`转 ${P.peek_time}s / ${(P.peek_time*P.peek_wide).toFixed(2)}s / ${(P.peek_time*P.peek_far).toFixed(2)}s`:'',
-max_speed:`前进${duty(P.max_speed)}`+(d.duty?`　现在 ${d.duty[0]}/${d.duty[1]}`:''),
-turn_speed:`转向${duty(P.turn_speed)}`,
-color_thresh:d.near!=null?`车前非地板 ${Math.round(d.near*100)}%`:'',
+forward_frac:`GO line <b>${go.toFixed(0)}</b> ${vs(go,'will go','no go')}`+(go>=cmax?ok(' above max C!',0):''),
+stop_frac:`STOP line <b>${brk.toFixed(0)}</b> ${vs(brk,'keeps going','brakes')}`,
+hysteresis:`keep-going line <b>${keep.toFixed(0)}</b>`,
+corridor_frac:`bottom ${(320*P.corridor_frac).toFixed(0)}px / 320`,
+corridor_top:`top ${(320*P.corridor_frac*P.corridor_top).toFixed(0)}px`,
+ignore_bottom:`usable height ${h}px`,
+ignore_top:`max C <b>${cmax}</b>`+(go>=cmax?ok(' < GO line!',0):''),
+forward_max:`re-check every ${P.forward_max}s`,
+peek_good:`PEEK GO line <b>${pk.toFixed(0)}</b> ${vs(pk,'go now','remember only')}`,
+peek_time:P.peek_wide?`turn ${P.peek_time}s / ${(P.peek_time*P.peek_wide).toFixed(2)}s / ${(P.peek_time*P.peek_far).toFixed(2)}s`:'',
+max_speed:`forward${duty(P.max_speed)}`+(d.duty?`  now ${d.duty[0]}/${d.duty[1]}`:''),
+turn_speed:`pivot${duty(P.turn_speed)}`,
+color_thresh:d.near!=null?`not floor in front ${Math.round(d.near*100)}%`:'',
 };
 for(const k in L){const e=document.getElementById('v_'+k);if(e)e.innerHTML=L[k]}
-document.getElementById('lines').innerHTML=`当前 C = <b style=font-size:20px>${c==null?'--':c}</b>　(L ${s.left??'--'} R ${s.right??'--'}, 最高 ${cmax})　`+
-`画面上: <span style=color:#4ade80>GO</span> <span style=color:#f87171>STOP</span> <span style=color:#facc15>PEEK GO</span> 虚线, 白色短线 = C`}
+document.getElementById('lines').innerHTML=`C now = <b style=font-size:20px>${c==null?'--':c}</b>  (L ${s.left??'--'} R ${s.right??'--'}, max ${cmax})<br>`+
+`In the image: <span style=color:#4ade80>GO</span> <span style=color:#f87171>STOP</span> <span style=color:#facc15>PEEK GO</span> dashed lines, short white bar = C`}
 Promise.all([fetch('/params').then(r=>r.json()),fetch('/params/defaults').then(r=>r.json())]).then(([p,d])=>{P=p;D=d;
 let h='';for(const k in Q){if(!(k in p))continue;const [a,b,st,desc]=Q[k];h+=row(k,a,b,st,desc)}quick.innerHTML=h;
 for(const g in G){h='';for(const k in G[g]){if(!(k in p))continue;const [a,b,st]=G[g][k];h+=row(k,a,b,st)}
