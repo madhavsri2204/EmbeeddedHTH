@@ -205,11 +205,22 @@ def worker():
 app = Flask(__name__)
 
 PAGE = """<!doctype html><html><head><title>HTH Nav</title>
-<style>body{font-family:sans-serif;background:#111;color:#eee}img{width:100%;max-width:960px}
-label{display:inline-block;width:130px}input{width:300px}h3{margin:14px 0 4px}
+<style>body{font-family:sans-serif;background:#111;color:#eee;margin:8px}img{width:100%}
 button{font-size:20px;padding:10px 26px;margin:6px 10px 6px 0;border:0;border-radius:6px;color:#fff}
-#go{background:#16a34a}#stop{background:#dc2626;font-weight:bold}#drv{font-family:monospace}</style>
+#go{background:#16a34a}#stop{background:#dc2626;font-weight:bold}#drv{font-family:monospace}
+#wrap{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}#left{flex:1 1 560px;max-width:960px}
+#right{flex:1 1 440px;min-width:340px}
+@media(min-width:1100px){#left{position:sticky;top:0}#right{max-height:100vh;overflow-y:auto;padding-right:6px}}
+.row{display:grid;grid-template-columns:150px 30px 1fr 30px 74px 30px;gap:4px;align-items:center;margin:3px 0}
+.row label{font-family:monospace;font-size:14px;overflow:hidden;text-overflow:ellipsis}.row label.chg{color:#facc15}
+.row button{font-size:16px;padding:2px 0;margin:0;width:30px;background:#374151}
+.row input[type=range]{width:100%}.row input[type=number]{width:70px;background:#1f2937;color:#eee;border:1px solid #444;border-radius:4px;padding:2px}
+.desc{grid-column:1/-1;color:#9ca3af;font-size:12px;margin:-2px 0 6px 4px}
+details{border:1px solid #333;border-radius:6px;margin:8px 0;padding:4px 8px}summary{font-size:17px;font-weight:bold;cursor:pointer;padding:4px 0}
+#lines{font-family:monospace;font-size:15px;background:#1f2937;border-radius:6px;padding:6px 8px;margin:6px 0;line-height:1.5}
+.ok{color:#4ade80}.bad{color:#f87171}#tools button{font-size:15px;padding:6px 12px}</style>
 </head><body>
+<div id=wrap><div id=left>
 <h2>Floor-nav live view <span id=cmd></span></h2>
 <div id=pwr style="color:#f87171;font-weight:bold"></div>
 <div id=air style="font-size:20px;margin:4px 0;font-family:monospace"></div>
@@ -229,7 +240,10 @@ oninput="this.nextElementSibling.textContent=this.value;fetch('/manual?speed='+t
 <button style=background:#0891b2 onclick="fetch('/fan?level=0',{method:'POST'})">OFF</button>
 <button style=background:#0891b2 onclick="fetch('/fan?level=50',{method:'POST'})">50%</button>
 <button style=background:#0891b2 onclick="fetch('/fan?level=100',{method:'POST'})">100%</button></span>
-<img id=view><div id=ctl></div>
+<img id=view></div>
+<div id=right><div id=tools><button style=background:#16a34a onclick=saveP()>?? (?????)</button>
+<button style=background:#6b7280 onclick=resetAll()>??????</button><span id=saved style=color:#4ade80></span></div>
+<details open><summary>????</summary><div id=lines></div><div id=quick></div></details><div id=ctl></div></div></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
 i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
@@ -245,25 +259,61 @@ const KEYS={ArrowUp:'F',KeyW:'F',ArrowDown:'B',KeyS:'B',ArrowLeft:'L',KeyA:'L',A
 document.addEventListener('keydown',e=>{const d=KEYS[e.code];if(d&&manualOn){e.preventDefault();hold(d)}});
 document.addEventListener('keyup',e=>{if(KEYS[e.code]===held)release()});
 window.addEventListener('blur',release);
-const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],ignore_bottom:[0,120],ignore_top:[0,160],
-forward_frac:[0,1],corridor_frac:[0.2,1],corridor_top:[0,1],corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],hysteresis:[0,0.3],turn_margin:[0,60],
-hold_frames:[1,15],use_color:[0,1,1],color_thresh:[1,10],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1],blank_std:[0,40]},
-Speed:{max_speed:[0,1],min_auto:[0,1],full_frac:[0,1],turn_speed:[0,1],back_speed:[0,1],
+const Q={
+forward_frac:[0.1,0.7,0.01,'?????????? ? ??????????? = ???????????'],
+stop_frac:[0.5,1.2,0.01,'??? = ??? ? ?????????????????? = ????'],
+hysteresis:[0,0.2,0.01,'??????????????????'],
+corridor_frac:[0.2,1,0.01,'????????????????? = ?????????'],
+corridor_top:[0,1,0.01,'??????????????'],
+ignore_bottom:[0,120,1,'??????????????/????'],
+ignore_top:[0,160,1,'????????????????????????'],
+forward_max:[0.5,15,0.5,'?????????????????'],
+peek_good:[1,1.6,0.01,'????? ? ??? ? ????????1.0 = ??????'],
+peek_time:[0.1,2,0.05,'???????????? 45??'],
+max_speed:[0,1,0.01,'??????'],
+turn_speed:[0,1,0.01,'??????'],
+color_thresh:[1,10,0.1,'??????? = ???????'],
+};
+const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],
+corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],turn_margin:[0,60],
+hold_frames:[1,15],use_color:[0,1,1],color_adapt:[0,0.2],ref_frac:[0.05,0.4],min_blob:[1,21,1],blank_std:[0,40]},
+Speed:{min_auto:[0,1],full_frac:[0,1],back_speed:[0,1],
 min_duty:[0,1],max_duty:[0,1],accel:[0.2,5],decel:[0.5,15],trim:[-0.3,0.3]},
 Bumpers:{near_frac:[0.1,1],still_motion:[0,10,0.1],still_time:[0.2,3],arm_time:[0,2]},
-Step:{step_mode:[0,1,1],forward_max:[0.5,15],stop_frac:[0.5,1.2],peek_time:[0.1,2],peek_wide:[1,4],peek_far:[1,6],peek_good:[1,1.6],peek_blur:[0,1],fwd_aborts:[1,8,1],
+Step:{step_mode:[0,1,1],peek_wide:[1,4],peek_far:[1,6],peek_blur:[0,1],fwd_aborts:[1,8,1],
 back_step:[0.1,1.5],settle_time:[0.1,2],settle_discard:[0,1],step_still:[0,15],stuck_steps:[1,6,1],
 max_peeks:[1,8,1],max_recoveries:[1,10,1]},
 Safety:{watchdog_s:[0.1,2],reverse_dwell:[0,1],max_turn:[0.3,5],back_time:[0,2],extra_turn:[0,1],
 invert_left:[0,1,1],invert_right:[0,1,1]}};
-fetch('/params').then(r=>r.json()).then(p=>{for(const g in G){let h='';for(const k in G[g]){
-if(!(k in p))continue;const [a,b,st]=G[g][k];const r=b-a;
-const s=st||(Number.isInteger(a)&&Number.isInteger(b)&&r>=10?1:r<=2?0.01:r<=5?0.05:0.1);
-const v=typeof p[k]==='boolean'?+p[k]:p[k];
-h+=`<div><label>${k}</label><input type=range min=${a} max=${b} step=${s} value=${v}
-oninput="this.nextElementSibling.textContent=this.value;fetch('/params?${k}='+this.value,{method:'POST'})">
-<span>${v}</span></div>`}if(h)ctl.innerHTML+=`<h3>${g}</h3>`+h}});
-setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{cmd.textContent=
+let P={},D={};const timers={};
+const num=x=>typeof x==='boolean'?+x:x;
+const fmt=(x,st)=>{const d=String(st).includes('.')?String(st).split('.')[1].length:0;return (+x).toFixed(d)};
+function stepOf(a,b,st){const r=b-a;return st||(Number.isInteger(a)&&Number.isInteger(b)&&r>=10?1:r<=2?0.01:r<=5?0.05:0.1)}
+function mark(k){const l=document.getElementById('l_'+k);if(l)l.className=(k in D&&Math.abs(num(P[k])-num(D[k]))>1e-9)?'chg':''}
+function setP(k,v,from){v=+v;P[k]=v;document.querySelectorAll(`[data-k="${k}"]`).forEach(e=>{if(e!==from)e.value=v});mark(k);lines();
+clearTimeout(timers[k]);timers[k]=setTimeout(()=>fetch('/params?'+k+'='+v,{method:'POST'}),60)}
+function nudge(k,dir){const e=document.querySelector(`input[type=range][data-k="${k}"]`);
+let v=+e.value+dir*(+e.step);v=Math.min(+e.max,Math.max(+e.min,v));setP(k,fmt(v,e.step))}
+function row(k,a,b,st,desc){const s=stepOf(a,b,st),v=num(P[k]);
+return `<div class=row><label id=l_${k} title="${desc||k}">${k}</label><button onclick="nudge('${k}',-1)">?</button>
+<input type=range data-k=${k} min=${a} max=${b} step=${s} value=${v} oninput="setP('${k}',this.value,this)">
+<button onclick="nudge('${k}',1)">+</button><input type=number data-k=${k} min=${a} max=${b} step=${s} value=${v} onchange="setP('${k}',this.value,this)">
+<button title="????" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">?</button>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
+function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' ??? '+j.saved+' ?';setTimeout(()=>saved.textContent='',3000)})}
+function resetAll(){if(!confirm('?????????'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
+let lastC=null;
+function lines(){if(!('forward_frac' in P))return;const h=240-(P.ignore_bottom||0),go=P.forward_frac*h,brk=go*P.stop_frac,
+pk=(P.forward_frac+P.hysteresis)*h*(P.peek_good||1),c=lastC;const t=(x,ok)=>`<span class=${ok?'ok':'bad'}>${x}</span>`;
+document.getElementById('lines').innerHTML=`?? C = <b>${c==null?'--':c}</b> (?? ${h-(P.ignore_top||0)})<br>`+
+`??? ${go.toFixed(0)} ${c==null?'':t(c>=go?'? ???':'? ???',c>=go)}?`+
+`??? ${brk.toFixed(0)} ${c==null?'':t(c>=brk?'? ???':'? ??',c>=brk)}<br>`+
+`????? ${pk.toFixed(0)} ${c==null?'':t(c>=pk?'?':'? (????????)',c>=pk)}`}
+Promise.all([fetch('/params').then(r=>r.json()),fetch('/params/defaults').then(r=>r.json())]).then(([p,d])=>{P=p;D=d;
+let h='';for(const k in Q){if(!(k in p))continue;const [a,b,st,desc]=Q[k];h+=row(k,a,b,st,desc)}quick.innerHTML=h;
+for(const g in G){h='';for(const k in G[g]){if(!(k in p))continue;const [a,b,st]=G[g][k];h+=row(k,a,b,st)}
+if(h)ctl.innerHTML+=`<details><summary>${g}</summary>${h}</details>`}
+for(const k in P)mark(k);lines()});
+setInterval(()=>fetch('/status').then(r=>r.json()).then(s=>{lastC=s.center;lines();cmd.textContent=
 `-> ${s.cmd}${s.raw_cmd&&s.raw_cmd!==s.cmd?' (raw '+s.raw_cmd+')':''}  (L ${s.left} C ${s.center} R ${s.right}, ${s.fps} fps)`;
 if(s.drive){dbox.style.display='';const d=s.drive;manualOn=d.manual;pad.style.display=manualOn?'':'none';
 man.textContent=manualOn?'EXIT MANUAL':'MANUAL';if(!manualOn)release();
@@ -420,16 +470,19 @@ LIMITS = {"min_duty": (0.0, 0.8), "max_duty": (0.0, 0.8), "accel": (0.2, 5.0), "
           "max_speed": (0.0, 1.0), "turn_speed": (0.0, 1.0), "back_speed": (0.0, 1.0)}
 
 
-@app.route("/params", methods=["GET", "POST"])
-def params():
+PARAMS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "params.json")
+
+
+def apply_params(items):
+    """Set parameters by name (validated, clamped). Returns an error string or None."""
     import math
-    for k, v in request.args.items():
+    for k, v in items:
         try:
             val = float(v)
-        except ValueError:
-            return jsonify(error=f"{k}: not a number"), 400
+        except (TypeError, ValueError):
+            return f"{k}: not a number"
         if not math.isfinite(val):
-            return jsonify(error=f"{k}: not finite"), 400
+            return f"{k}: not finite"
         lo, hi = LIMITS.get(k, (-1e9, 1e9))
         val = min(hi, max(lo, val))
         for p in param_groups():
@@ -437,15 +490,62 @@ def params():
                 setattr(p, k, type(getattr(p, k))(val))
     if drive and drive.p.min_duty > drive.p.max_duty:
         drive.p.min_duty = drive.p.max_duty
+    return None
+
+
+def current_params():
     out = {}
     for p in param_groups():
         out.update(vars(p))
+    return out
+
+
+@app.route("/params", methods=["GET", "POST"])
+def params():
+    err = apply_params(request.args.items())
+    if err:
+        return jsonify(error=err), 400
+    return jsonify(current_params())
+
+
+@app.route("/params/defaults")
+def params_defaults():
+    out = {}
+    for p in param_groups():
+        out.update(vars(type(p)()))
     return jsonify(out)
+
+
+@app.route("/params/save", methods=["POST"])
+def params_save():
+    """Keep the values that differ from the defaults in params.json (loaded at startup)."""
+    import json
+    defaults = {}
+    for p in param_groups():
+        defaults.update(vars(type(p)()))
+    changed = {k: v for k, v in current_params().items() if k in defaults and v != defaults[k]}
+    with open(PARAMS_FILE, "w") as f:
+        json.dump(changed, f, indent=1, sort_keys=True)
+    print(f"{time.strftime('%H:%M:%S')}  PARAMS saved: {changed}", flush=True)
+    return jsonify(saved=len(changed), params=changed)
+
+
+def load_saved_params():
+    import json
+    if os.path.exists(PARAMS_FILE):
+        try:
+            with open(PARAMS_FILE) as f:
+                saved = json.load(f)
+            err = apply_params(saved.items())
+            print(f"Loaded {PARAMS_FILE}: {saved}" + (f"  ({err})" if err else ""), flush=True)
+        except (OSError, ValueError) as e:
+            print(f"Could not load {PARAMS_FILE}: {e}", flush=True)
 
 
 if __name__ == "__main__":
     import logging
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    load_saved_params()
     print(f"Live view: http://localhost:{args.port}   (Ctrl+C to stop)", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=power_monitor, daemon=True).start()
