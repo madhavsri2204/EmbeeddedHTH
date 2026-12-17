@@ -241,9 +241,9 @@ oninput="this.nextElementSibling.textContent=this.value;fetch('/manual?speed='+t
 <button style=background:#0891b2 onclick="fetch('/fan?level=50',{method:'POST'})">50%</button>
 <button style=background:#0891b2 onclick="fetch('/fan?level=100',{method:'POST'})">100%</button></span>
 <img id=view></div>
-<div id=right><div id=tools><button style=background:#16a34a onclick=saveP()>?? (?????)</button>
-<button style=background:#6b7280 onclick=resetAll()>??????</button><span id=saved style=color:#4ade80></span></div>
-<details open><summary>????</summary><div id=lines></div><div id=quick></div></details><div id=ctl></div></div></div>
+<div id=right><div id=tools><button style=background:#16a34a onclick=saveP()>保存 (重启后保留)</button>
+<button style=background:#6b7280 onclick=resetAll()>全部恢复默认</button><span id=saved style=color:#4ade80></span></div>
+<details open><summary>常用微调</summary><div id=lines></div><div id=quick></div></details><div id=ctl></div></div></div>
 <script>
 function next(){const i=new Image();i.onload=()=>{view.src=i.src;setTimeout(next,50)};
 i.onerror=()=>setTimeout(next,500);i.src='/snapshot.jpg?t='+Date.now()}
@@ -260,19 +260,19 @@ document.addEventListener('keydown',e=>{const d=KEYS[e.code];if(d&&manualOn){e.p
 document.addEventListener('keyup',e=>{if(KEYS[e.code]===held)release()});
 window.addEventListener('blur',release);
 const Q={
-forward_frac:[0.1,0.7,0.01,'?????????? ? ??????????? = ???????????'],
-stop_frac:[0.5,1.2,0.01,'??? = ??? ? ?????????????????? = ????'],
-hysteresis:[0,0.2,0.01,'??????????????????'],
-corridor_frac:[0.2,1,0.01,'????????????????? = ?????????'],
-corridor_top:[0,1,0.01,'??????????????'],
-ignore_bottom:[0,120,1,'??????????????/????'],
-ignore_top:[0,160,1,'????????????????????????'],
-forward_max:[0.5,15,0.5,'?????????????????'],
-peek_good:[1,1.6,0.01,'????? ? ??? ? ????????1.0 = ??????'],
-peek_time:[0.1,2,0.05,'???????????? 45??'],
-max_speed:[0,1,0.01,'??????'],
-turn_speed:[0,1,0.01,'??????'],
-color_thresh:[1,10,0.1,'??????? = ???????'],
+forward_frac:[0.1,0.7,0.01,'出发线：车前空地高度 ≥ 这个比例才往前走。调低 = 更敢走，离障碍更近才停'],
+stop_frac:[0.5,1.2,0.01,'刹车线 = 出发线 × 这个值。行驶中空地低于它就刹车。调低 = 刹得更晚'],
+hysteresis:[0,0.2,0.01,'防抖：已经在走时出发线放宽这么多，避免来回切换'],
+corridor_frac:[0.2,1,0.01,'紫色通道底部宽度（车身宽度）。调窄 = 两边的东西不再挡路'],
+corridor_top:[0,1,0.01,'紫色通道顶部宽度（相对底部）'],
+ignore_bottom:[0,120,1,'忽略画面最下面多少像素（车身/保险杠，红线）'],
+ignore_top:[0,160,1,'忽略画面最上面多少像素（太远的东西先不管，橙线）'],
+forward_max:[0.5,15,0.5,'一次最多连续直走几秒，然后停下复查'],
+peek_good:[1,1.6,0.01,'探头时空地 ≥ 出发线(含防抖) × 这个值就立刻走；1.0 = 看到能过就走'],
+peek_time:[0.1,2,0.05,'每次探头转多少秒（目标约 45°）'],
+max_speed:[0,1,0.01,'最高前进速度'],
+turn_speed:[0,1,0.01,'原地转向速度'],
+color_thresh:[1,10,0.1,'颜色容差：调高 = 更多颜色算地板'],
 };
 const G={Vision:{canny_lo:[0,255],canny_hi:[0,255],blur:[1,21],step:[1,16],
 corridor_min_cols:[1,8,1],blocked_frac:[0,1],smooth_alpha:[0,1],turn_margin:[0,60],
@@ -295,19 +295,19 @@ clearTimeout(timers[k]);timers[k]=setTimeout(()=>fetch('/params?'+k+'='+v,{metho
 function nudge(k,dir){const e=document.querySelector(`input[type=range][data-k="${k}"]`);
 let v=+e.value+dir*(+e.step);v=Math.min(+e.max,Math.max(+e.min,v));setP(k,fmt(v,e.step))}
 function row(k,a,b,st,desc){const s=stepOf(a,b,st),v=num(P[k]);
-return `<div class=row><label id=l_${k} title="${desc||k}">${k}</label><button onclick="nudge('${k}',-1)">?</button>
+return `<div class=row><label id=l_${k} title="${desc||k}">${k}</label><button onclick="nudge('${k}',-1)">−</button>
 <input type=range data-k=${k} min=${a} max=${b} step=${s} value=${v} oninput="setP('${k}',this.value,this)">
 <button onclick="nudge('${k}',1)">+</button><input type=number data-k=${k} min=${a} max=${b} step=${s} value=${v} onchange="setP('${k}',this.value,this)">
-<button title="????" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">?</button>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
-function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' ??? '+j.saved+' ?';setTimeout(()=>saved.textContent='',3000)})}
-function resetAll(){if(!confirm('?????????'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
+<button title="恢复默认" onclick="if('${k}' in D)setP('${k}',num(D['${k}']))">↺</button>${desc?`<div class=desc>${desc}</div>`:''}</div>`}
+function saveP(){fetch('/params/save',{method:'POST'}).then(r=>r.json()).then(j=>{saved.textContent=' 已保存 '+j.saved+' 项';setTimeout(()=>saved.textContent='',3000)})}
+function resetAll(){if(!confirm('所有滑条恢复默认？'))return;for(const k in D)if(k in P&&num(P[k])!==num(D[k]))setP(k,num(D[k]))}
 let lastC=null;
 function lines(){if(!('forward_frac' in P))return;const h=240-(P.ignore_bottom||0),go=P.forward_frac*h,brk=go*P.stop_frac,
 pk=(P.forward_frac+P.hysteresis)*h*(P.peek_good||1),c=lastC;const t=(x,ok)=>`<span class=${ok?'ok':'bad'}>${x}</span>`;
-document.getElementById('lines').innerHTML=`?? C = <b>${c==null?'--':c}</b> (?? ${h-(P.ignore_top||0)})<br>`+
-`??? ${go.toFixed(0)} ${c==null?'':t(c>=go?'? ???':'? ???',c>=go)}?`+
-`??? ${brk.toFixed(0)} ${c==null?'':t(c>=brk?'? ???':'? ??',c>=brk)}<br>`+
-`????? ${pk.toFixed(0)} ${c==null?'':t(c>=pk?'?':'? (????????)',c>=pk)}`}
+document.getElementById('lines').innerHTML=`当前 C = <b>${c==null?'--':c}</b> (最高 ${h-(P.ignore_top||0)})<br>`+
+`出发线 ${go.toFixed(0)} ${c==null?'':t(c>=go?'✓ 能出发':'✗ 不出发',c>=go)}　`+
+`刹车线 ${brk.toFixed(0)} ${c==null?'':t(c>=brk?'✓ 继续走':'✗ 刹车',c>=brk)}<br>`+
+`探头直接走 ${pk.toFixed(0)} ${c==null?'':t(c>=pk?'✓':'✗ (先记下，看完再说)',c>=pk)}`}
 Promise.all([fetch('/params').then(r=>r.json()),fetch('/params/defaults').then(r=>r.json())]).then(([p,d])=>{P=p;D=d;
 let h='';for(const k in Q){if(!(k in p))continue;const [a,b,st,desc]=Q[k];h+=row(k,a,b,st,desc)}quick.innerHTML=h;
 for(const g in G){h='';for(const k in G[g]){if(!(k in p))continue;const [a,b,st]=G[g][k];h+=row(k,a,b,st)}
