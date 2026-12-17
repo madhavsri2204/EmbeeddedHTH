@@ -23,8 +23,9 @@ class NavParams:
     ignore_bottom: int = 0      # px at bottom to skip (robot body / bumper in view)
     ignore_top: int = 60        # px at the top to ignore: obstacles that far away don't matter yet
                                 #   (a column clear up to this line counts as fully clear)
-    forward_frac: float = 0.5   # corridor free height above this -> go forward (camera tilted down:
-                                #   pixel heights near the bottom are only a few cm)
+    forward_frac: float = 0.35  # corridor free height above this -> go forward. Perspective squeezes
+                                #   distance near the horizon: with a level camera the far wall sits
+                                #   near mid-image, so 0.5 would demand the whole room be clear
     corridor_frac: float = 0.5  # width of the robot's path at the bottom of the image (centered)
     corridor_top: float = 0.2   # path width at the top of the image: the path narrows with
                                 #   distance (perspective), so far-away side objects don't block
